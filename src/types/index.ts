@@ -1271,6 +1271,16 @@ export const RPL_INTERVAL_OPTIONS = [
   'Periodic Lainnya',
 ] as const;
 
+export interface RplSelectedOrderOption {
+  source: 'PARENT' | 'INTERCHANGE';
+  interchangeId?: string;
+  pn: string;
+  namaPart: string;
+  merk?: string;
+  satuan?: string;
+  remark?: string;
+}
+
 export interface RplPackageItem {
   id: string;
   masterPartId: string;
@@ -1283,6 +1293,7 @@ export interface RplPackageItem {
   satuan: string;
   qtyNeeded: number;
   notes?: string;
+  selectedOrderOption?: RplSelectedOrderOption;
 }
 
 export interface RplPackage {

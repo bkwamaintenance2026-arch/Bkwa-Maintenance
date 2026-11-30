@@ -11,7 +11,10 @@ import {
   AlertCircle,
   Maximize2,
   Minimize2,
+  Image as ImageIcon,
+  Loader2,
 } from 'lucide-react';
+import { exportPdfBlobUrlToMergedJpg } from '../../utils/pdfToJpg';
 
 export interface PdfPreviewModalProps {
   isOpen: boolean;
@@ -43,8 +46,24 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
 }) => {
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [iframeKey, setIframeKey] = useState(0);
+  const [isExportingJpg, setIsExportingJpg] = useState(false);
+  const [jpgError, setJpgError] = useState<string | null>(null);
 
   if (!isOpen) return null;
+
+  const handleDownloadJpg = async () => {
+    if (!pdfBlobUrl || isExportingJpg) return;
+    setIsExportingJpg(true);
+    setJpgError(null);
+    try {
+      await exportPdfBlobUrlToMergedJpg(pdfBlobUrl, filename);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal mengekspor dokumen ke JPG.';
+      setJpgError(msg);
+    } finally {
+      setIsExportingJpg(false);
+    }
+  };
 
   const handleOpenInNewTab = () => {
     if (pdfBlobUrl) {
@@ -98,7 +117,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                   {title}
                 </h2>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
-                  Pratinjau PDF
+                  Pratinjau PDF &amp; JPG
                 </span>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-stone-800 text-stone-400 border border-stone-700">
                   Resmi PT BKWA
@@ -192,18 +211,32 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="text-stone-500 hidden md:inline">
-              {onDownload
-                ? 'Periksa isi tabel dan lembar pengesahan sebelum mendownload file:'
-                : 'Mode View: Gunakan tombol Print atau Tab Baru di atas untuk mencetak dokumen.'}
+              Pilih format unduhan (PDF atau JPG gabungan halaman):
             </span>
+            {pdfBlobUrl && (
+              <button
+                type="button"
+                onClick={handleDownloadJpg}
+                disabled={isLoading || isExportingJpg}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 disabled:opacity-50 text-emerald-300 border border-emerald-500/40 font-bold text-xs font-mono transition active:scale-95 whitespace-nowrap shrink-0"
+                title="Simpan seluruh halaman pratinjau sebagai 1 file gambar JPG"
+              >
+                {isExportingJpg ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <ImageIcon className="w-3.5 h-3.5" />
+                )}
+                <span>{isExportingJpg ? 'Memproses JPG...' : 'Download JPG (.jpg)'}</span>
+              </button>
+            )}
             {onDownload && (
               <button
                 type="button"
                 onClick={onDownload}
                 disabled={isLoading}
-                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 disabled:opacity-50 text-stone-950 font-bold text-xs font-mono shadow-md shadow-amber-500/20 transition active:scale-95"
+                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 disabled:opacity-50 text-stone-950 font-bold text-xs font-mono shadow-md shadow-amber-500/20 transition active:scale-95 whitespace-nowrap shrink-0"
               >
                 <FileDown className="w-3.5 h-3.5" />
                 <span>Download PDF (.pdf)</span>
@@ -211,6 +244,19 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
             )}
           </div>
         </div>
+
+        {jpgError && (
+          <div className="px-5 py-2 bg-red-950/70 border-b border-red-800/80 text-xs font-mono text-red-300 flex items-center justify-between gap-2">
+            <span>{jpgError}</span>
+            <button
+              type="button"
+              onClick={() => setJpgError(null)}
+              className="text-red-200 hover:text-white underline text-[11px]"
+            >
+              Tutup
+            </button>
+          </div>
+        )}
 
         {/* VIEWPORT PRATINJAU PDF */}
         <div className="flex-1 bg-stone-950 relative overflow-hidden flex flex-col items-center justify-center p-2 sm:p-4">
@@ -282,24 +328,40 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
             </span>
           </div>
 
-          <div className="flex items-center gap-3 justify-end">
+          <div className="flex flex-wrap items-center gap-2.5 justify-end">
             <button
               type="button"
               onClick={onClose}
-              className="px-4 py-2 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-300 font-semibold text-xs font-mono transition"
+              className="px-4 py-2 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-300 font-semibold text-xs font-mono transition whitespace-nowrap shrink-0"
             >
               Tutup
             </button>
+
+            {pdfBlobUrl && (
+              <button
+                type="button"
+                onClick={handleDownloadJpg}
+                disabled={isLoading || isExportingJpg}
+                className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-stone-950 font-black text-xs font-mono shadow-lg shadow-emerald-500/15 transition active:scale-95 whitespace-nowrap shrink-0"
+              >
+                {isExportingJpg ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <ImageIcon className="w-4 h-4" />
+                )}
+                <span>{isExportingJpg ? 'Menyiapkan JPG...' : 'Simpan JPG (.jpg)'}</span>
+              </button>
+            )}
 
             {onDownload && (
               <button
                 type="button"
                 onClick={onDownload}
                 disabled={isLoading}
-                className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 disabled:opacity-50 text-stone-950 font-black text-xs font-mono shadow-lg shadow-amber-500/20 transition active:scale-95"
+                className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 disabled:opacity-50 text-stone-950 font-black text-xs font-mono shadow-lg shadow-amber-500/20 transition active:scale-95 whitespace-nowrap shrink-0"
               >
                 <FileDown className="w-4 h-4" />
-                <span>Download Dokumen PDF</span>
+                <span>Download PDF (.pdf)</span>
               </button>
             )}
           </div>

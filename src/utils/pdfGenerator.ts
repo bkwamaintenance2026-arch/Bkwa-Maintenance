@@ -4466,23 +4466,26 @@ export const generateRplPackagePDF = ({
 
   const tableBodyRows: (string | number)[][] = [];
   const interchangeSubRowIndices = new Set<number>();
+  const selectedSubRowIndices = new Set<number>();
   const interchangeParentRowIndices = new Set<number>();
   let interchangeItemCount = 0;
 
+  const normStr = (v?: string) => (v || '').trim().toLowerCase();
+
   pkg.items.forEach((item, idx) => {
-    const itemPnNorm = (item.pn || '').trim().toLowerCase();
+    const itemPnNorm = normStr(item.pn);
     const livePart =
       masterMap.get(item.masterPartId) ||
       (itemPnNorm && itemPnNorm !== '-' ? masterPnMap.get(itemPnNorm) : undefined);
 
-    const livePnNorm = (livePart?.pn || item.pn || '').trim().toLowerCase();
+    const livePnNorm = normStr(livePart?.pn || item.pn);
     const collectedSubs = [
       ...(livePart?.interchangeParts || []),
       ...(livePnNorm && livePnNorm !== '-' ? interchangeByPnMap.get(livePnNorm) || [] : []),
     ];
     const subDedup = new Map<string, MasterPartInterchangeItem>();
     collectedSubs.forEach((s) => {
-      const sig = `${(s.pn || '').trim().toUpperCase()}::${(s.namaPart || '').trim().toLowerCase()}`;
+      const sig = `${(s.pn || '').trim().toUpperCase()}::${normStr(s.namaPart)}`;
       if (!subDedup.has(sig)) subDedup.set(sig, s);
     });
     const mergedSubs = Array.from(subDedup.values());
@@ -4491,9 +4494,22 @@ export const generateRplPackagePDF = ({
       livePart?.partRelationType === 'Interchange' || mergedSubs.length > 0
         ? 'Interchange'
         : 'In Line';
+    const selectedOpt = item.selectedOrderOption;
+    const isAltSelected = selectedOpt?.source === 'INTERCHANGE';
+    const matchedAltIndex = isAltSelected
+      ? mergedSubs.findIndex(
+          (sub) =>
+            (selectedOpt?.interchangeId && sub.id === selectedOpt.interchangeId) ||
+            (normStr(sub.pn) === normStr(selectedOpt?.pn) &&
+              normStr(sub.namaPart) === normStr(selectedOpt?.namaPart))
+        )
+      : -1;
+
     const tipeLabel =
       tipe === 'Interchange'
-        ? `Interchange (${mergedSubs.length} opsi)`
+        ? isAltSelected
+          ? `Interchange (ALT Dipilih)`
+          : `Interchange (Induk Dipilih)`
         : 'In Line';
     if (tipe === 'Interchange') interchangeItemCount += 1;
 
@@ -4502,6 +4518,18 @@ export const generateRplPackagePDF = ({
 
     const parentRowIdx = tableBodyRows.length;
     if (tipe === 'Interchange') interchangeParentRowIndices.add(parentRowIdx);
+
+    const parentOrderTag =
+      tipe === 'Interchange'
+        ? isAltSelected
+          ? `Ref Induk (Order: ALT ${selectedOpt?.pn || '-'})`
+          : '[PILIHAN ORDER: Induk]'
+        : '';
+    const parentNote = item.notes
+      ? parentOrderTag
+        ? `${item.notes} · ${parentOrderTag}`
+        : item.notes
+      : parentOrderTag || '-';
 
     tableBodyRows.push([
       (idx + 1).toString(),
@@ -4514,29 +4542,57 @@ export const generateRplPackagePDF = ({
       `${item.qtyNeeded} ${livePart?.satuan || item.satuan || 'Pcs'}`,
       stokMaster,
       minStock,
-      item.notes || (tipe === 'Interchange' && mergedSubs.length > 0 ? 'Bisa supply Induk / Interchange' : '-'),
+      parentNote,
     ]);
 
     if (tipe === 'Interchange' && mergedSubs.length > 0) {
       mergedSubs.forEach((sub, sIdx) => {
         const subRowIdx = tableBodyRows.length;
         interchangeSubRowIndices.add(subRowIdx);
+        const isThisSubSelected = isAltSelected && matchedAltIndex === sIdx;
+        if (isThisSubSelected) {
+          selectedSubRowIndices.add(subRowIdx);
+        }
         const subStok = `${Number(sub.qty ?? 0)} ${sub.satuan || livePart?.satuan || item.satuan || 'Pcs'}`;
         const subMin = `${Number(sub.minStock ?? 0)}`;
         tableBodyRows.push([
-          `->`,
+          isThisSubSelected ? '[v]' : '->',
           `ALT: ${sub.pn || '-'}`,
-          `[Alternatif #${sIdx + 1}] ${sub.namaPart || '-'}`,
+          `${isThisSubSelected ? '[PILIHAN ORDER] ' : ''}[Alternatif #${sIdx + 1}] ${sub.namaPart || '-'}`,
           sub.merk || '-',
           sub.kategori || '-',
           sub.jenisPart || '-',
-          `Alternatif #${sIdx + 1}`,
-          `Opsi (${item.qtyNeeded} ${sub.satuan || item.satuan || 'Pcs'})`,
+          isThisSubSelected ? `PILIHAN ORDER` : `Alternatif #${sIdx + 1}`,
+          `${isThisSubSelected ? 'Order' : 'Opsi'} (${item.qtyNeeded} ${sub.satuan || item.satuan || 'Pcs'})`,
           subStok,
           subMin,
-          sub.remark ? `${sub.remark} (Bisa supply salah satu)` : 'Opsi pengganti (supply salah satu)',
+          isThisSubSelected
+            ? `${sub.remark ? `${sub.remark} · ` : ''}Dipilih untuk Order SPB`
+            : sub.remark
+            ? `${sub.remark} (Opsi pengganti)`
+            : 'Opsi pengganti (supply salah satu)',
         ]);
       });
+
+      // Fallback bila alternatif terpilih berasal dari snapshot saat item master teredit
+      if (isAltSelected && matchedAltIndex === -1 && selectedOpt) {
+        const subRowIdx = tableBodyRows.length;
+        interchangeSubRowIndices.add(subRowIdx);
+        selectedSubRowIndices.add(subRowIdx);
+        tableBodyRows.push([
+          '[v]',
+          `ALT: ${selectedOpt.pn || '-'}`,
+          `[PILIHAN ORDER] ${selectedOpt.namaPart || '-'}`,
+          selectedOpt.merk || '-',
+          '-',
+          '-',
+          'PILIHAN ORDER',
+          `Order (${item.qtyNeeded} ${selectedOpt.satuan || item.satuan || 'Pcs'})`,
+          '-',
+          '-',
+          selectedOpt.remark ? `${selectedOpt.remark} · Dipilih untuk Order SPB` : 'Dipilih untuk Order SPB',
+        ]);
+      }
     } else if (tipe === 'Interchange' && mergedSubs.length === 0) {
       const subRowIdx = tableBodyRows.length;
       interchangeSubRowIndices.add(subRowIdx);
@@ -4564,10 +4620,10 @@ export const generateRplPackagePDF = ({
     doc.setLineWidth(0.3);
     doc.roundedRect(14, 46, 269, 7, 1, 1, 'FD');
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(7.2);
+    doc.setFontSize(7.1);
     doc.setTextColor(3, 105, 161);
     doc.text(
-      `CATATAN LOGISTIK: Terdapat ${interchangeItemCount} item bertanda [Interchange]. Daftar part pengganti (ALT) ditampilkan tepat di bawah baris induk — Logistik dapat menyuplai SALAH SATU (Part Induk ATAU salah satu Alternatif).`,
+      `CATATAN LOGISTIK: Terdapat ${interchangeItemCount} item [Interchange]. Baris bertanda [PILIHAN ORDER] adalah pilihan SPB, sedangkan opsi lain tetap tampil sebagai alternatif supply.`,
       17,
       50.5
     );
@@ -4624,7 +4680,14 @@ export const generateRplPackagePDF = ({
     },
     didParseCell: (data) => {
       if (data.section === 'body') {
-        if (interchangeSubRowIndices.has(data.row.index)) {
+        if (selectedSubRowIndices.has(data.row.index)) {
+          data.cell.styles.fillColor = [236, 253, 245];
+          data.cell.styles.textColor = [6, 95, 70];
+          data.cell.styles.fontSize = 7.2;
+          if (data.column.index === 0 || data.column.index === 1 || data.column.index === 6) {
+            data.cell.styles.fontStyle = 'bold';
+          }
+        } else if (interchangeSubRowIndices.has(data.row.index)) {
           data.cell.styles.fillColor = [239, 246, 255];
           data.cell.styles.textColor = [30, 58, 138];
           data.cell.styles.fontSize = 7;

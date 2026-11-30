@@ -1,10 +1,12 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import {
   AssetUnit,
+  MasterPartInterchangeItem,
   MasterPartItem,
   PurchaseRequest,
   RplPackage,
   RplPackageItem,
+  RplSelectedOrderOption,
   RPL_INTERVAL_OPTIONS,
   UserAccount,
 } from '../../types';
@@ -49,6 +51,7 @@ import {
   ArrowRightLeft,
   FileText,
   Truck,
+  Save,
 } from 'lucide-react';
 
 interface RplSubViewProps {
@@ -109,6 +112,9 @@ export const RplSubView: React.FC<RplSubViewProps> = ({
   >({});
   const [expandedBuilderInterchangeKeys, setExpandedBuilderInterchangeKeys] = useState<
     Record<string, boolean>
+  >({});
+  const [callerOrderOverrides, setCallerOrderOverrides] = useState<
+    Record<string, RplSelectedOrderOption>
   >({});
 
   // Clickable Reff Unit detail modal state
@@ -232,6 +238,80 @@ export const RplSubView: React.FC<RplSubViewProps> = ({
       masterPartsMap.get(item.masterPartId) ||
       masterPartsByPnMap.get(getNormalizedMasterPartKey(item))
     );
+  };
+
+  const normalizeText = (v?: string) => (v || '').trim().toLowerCase();
+
+  const buildParentOrderOption = (
+    partOrItem: Pick<MasterPartItem | RplPackageItem, 'pn' | 'namaPart' | 'merk' | 'satuan'>
+  ): RplSelectedOrderOption => ({
+    source: 'PARENT',
+    pn: partOrItem.pn || '-',
+    namaPart: partOrItem.namaPart,
+    merk: partOrItem.merk || 'Universal',
+    satuan: partOrItem.satuan || 'Pcs',
+  });
+
+  const buildInterchangeOrderOption = (
+    sub: MasterPartInterchangeItem,
+    fallbackSatuan?: string
+  ): RplSelectedOrderOption => ({
+    source: 'INTERCHANGE',
+    interchangeId: sub.id,
+    pn: sub.pn || '-',
+    namaPart: sub.namaPart,
+    merk: sub.merk || '-',
+    satuan: sub.satuan || fallbackSatuan || 'Pcs',
+    remark: sub.remark || '',
+  });
+
+  const isSubSelectedOption = (
+    opt: RplSelectedOrderOption | undefined,
+    sub: MasterPartInterchangeItem
+  ): boolean => {
+    if (!opt || opt.source !== 'INTERCHANGE') return false;
+    if (opt.interchangeId && sub.id && opt.interchangeId === sub.id) return true;
+    return (
+      normalizeText(opt.pn) === normalizeText(sub.pn) &&
+      normalizeText(opt.namaPart) === normalizeText(sub.namaPart)
+    );
+  };
+
+  const getEffectiveOrderOption = (
+    item: RplPackageItem,
+    live: MasterPartItem | undefined,
+    subParts: MasterPartInterchangeItem[],
+    override?: RplSelectedOrderOption
+  ): RplSelectedOrderOption => {
+    const candidate = override || item.selectedOrderOption;
+    if (candidate?.source === 'INTERCHANGE') {
+      const matched = subParts.find((s) => isSubSelectedOption(candidate, s));
+      if (matched) {
+        return buildInterchangeOrderOption(matched, live?.satuan || item.satuan);
+      }
+      return {
+        ...candidate,
+        satuan: candidate.satuan || live?.satuan || item.satuan || 'Pcs',
+      };
+    }
+    return buildParentOrderOption(live || item);
+  };
+
+  const getPackageWithEffectiveOptions = (
+    pkg: RplPackage,
+    useCallerOverrides: boolean
+  ): RplPackage => {
+    if (!useCallerOverrides || Object.keys(callerOrderOverrides).length === 0) {
+      return pkg;
+    }
+    return {
+      ...pkg,
+      items: pkg.items.map((item) => {
+        const ov = callerOrderOverrides[item.id];
+        if (!ov) return item;
+        return { ...item, selectedOrderOption: ov };
+      }),
+    };
   };
 
   // Lookup cepat unit berdasarkan No Unit (cnNew) dari Modul 1
@@ -484,9 +564,10 @@ export const RplSubView: React.FC<RplSubViewProps> = ({
     });
   };
 
-  // Sinkronkan default 1 No Unit tujuan SPB saat paket RPL aktif berubah
+  // Sinkronkan default 1 No Unit & reset penyesuaian pilihan saat paket RPL aktif berubah
   useEffect(() => {
     setHighlightUnitPicker(false);
+    setCallerOrderOverrides({});
     if (!activePackage) {
       setSelectedSpbUnitCn('');
       return;
@@ -734,6 +815,43 @@ export const RplSubView: React.FC<RplSubViewProps> = ({
           satuan: part.satuan || 'Pcs',
           qtyNeeded: 1,
           notes: '',
+          selectedOrderOption: buildParentOrderOption(part),
+        },
+      ];
+    });
+  };
+
+  // Pilihan eksklusif (hanya boleh pilih 1: Induk atau salah satu Alternatif Interchange) di Form Builder
+  const handleSelectBuilderOrderOption = (
+    part: MasterPartItem,
+    option: RplSelectedOrderOption
+  ) => {
+    const pnKey = getNormalizedMasterPartKey(part);
+    setDraftItems((prev) => {
+      const idx = prev.findIndex((i) => {
+        const live = resolveLiveMasterPart(i);
+        return i.masterPartId === part.id || getNormalizedMasterPartKey(live || i) === pnKey;
+      });
+      if (idx !== -1) {
+        return prev.map((item, i) =>
+          i === idx ? { ...item, selectedOrderOption: option } : item
+        );
+      }
+      return [
+        ...prev,
+        {
+          id: `RPLI-${Date.now()}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`,
+          masterPartId: part.id,
+          pn: part.pn || '-',
+          namaPart: part.namaPart,
+          merk: part.merk || 'Universal',
+          kategori: part.kategori,
+          jenisPart: part.jenisPart,
+          fungsi: part.fungsi,
+          satuan: part.satuan || 'Pcs',
+          qtyNeeded: 1,
+          notes: '',
+          selectedOrderOption: option,
         },
       ];
     });
@@ -774,6 +892,7 @@ export const RplSubView: React.FC<RplSubViewProps> = ({
             satuan: g.primary.satuan || 'Pcs',
             qtyNeeded: 1,
             notes: '',
+            selectedOrderOption: buildParentOrderOption(g.primary),
           }));
         return [...prev, ...additions];
       });
@@ -1020,22 +1139,64 @@ export const RplSubView: React.FC<RplSubViewProps> = ({
         const live = resolveLiveMasterPart(item);
         const pnKey = getNormalizedMasterPartKey(live || item);
         const subs = mergedInterchangeByPnKeyMap.get(pnKey) || live?.interchangeParts || [];
+        const effectiveOpt = getEffectiveOrderOption(item, live, subs);
+        const parentPn = live?.pn || item.pn || '-';
+        const parentNama = live?.namaPart || item.namaPart;
         const baseNote = item.notes || `Paket ${pkg.packagePn} (${pkg.serviceInterval})`;
-        const interchangeNote =
-          subs.length > 0
-            ? ` | Alternatif Interchange (Supply salah satu): ${subs
-                .map((s) => `${s.pn || '-'}${s.merk ? ` (${s.merk})` : ''}`)
-                .join(', ')}`
-            : '';
+
+        let interchangeNote = '';
+        if (effectiveOpt.source === 'INTERCHANGE') {
+          const otherSubs = subs.filter((s) => !isSubSelectedOption(effectiveOpt, s));
+          const fallbackList = [
+            `${parentPn} (Induk)`,
+            ...otherSubs.map((s) => `${s.pn || '-'}${s.merk ? ` (${s.merk})` : ''}`),
+          ];
+          interchangeNote = ` | Pilihan Order SPB: Alternatif Interchange dari Induk ${parentPn} (${parentNama}). Opsi lain: ${fallbackList.join(', ')}`;
+        } else if (subs.length > 0) {
+          interchangeNote = ` | Pilihan Order SPB: Part Induk (Alternatif Interchange tersedia: ${subs
+            .map((s) => `${s.pn || '-'}${s.merk ? ` (${s.merk})` : ''}`)
+            .join(', ')})`;
+        }
+
         return {
-          partNumber: live?.pn || item.pn || '-',
-          namaBarang: live?.namaPart || item.namaPart,
+          partNumber: effectiveOpt.pn || parentPn,
+          namaBarang: effectiveOpt.namaPart || parentNama,
           qtyDiminta: Math.max(1, Number(item.qtyNeeded) || 1),
-          satuan: live?.satuan || item.satuan || 'Pcs',
+          satuan: effectiveOpt.satuan || live?.satuan || item.satuan || 'Pcs',
           keterangan: `${baseNote}${interchangeNote}`,
         };
       }),
     });
+  };
+
+  const handleSaveCallerOptionsToPackage = () => {
+    if (!canEdit || !activePackage) return;
+    if (Object.keys(callerOrderOverrides).length === 0) return;
+    const updatedPkg = getPackageWithEffectiveOptions(activePackage, true);
+    const res = addOrUpdateRplPackage(
+      {
+        packagePn: updatedPkg.packagePn,
+        packageName: updatedPkg.packageName,
+        serviceInterval: updatedPkg.serviceInterval,
+        jenisUnit: updatedPkg.jenisUnit,
+        modelUnit: updatedPkg.modelUnit,
+        noUnit: updatedPkg.noUnit,
+        notes: updatedPkg.notes,
+        items: updatedPkg.items,
+        createdBy: updatedPkg.createdBy,
+      },
+      updatedPkg.id
+    );
+    if (res.success) {
+      setCallerOrderOverrides({});
+      loadPackages();
+      setFeedback({
+        type: 'success',
+        message: `Pilihan part / interchange untuk paket [${updatedPkg.packagePn}] berhasil disimpan.`,
+      });
+    } else {
+      setFeedback({ type: 'error', message: res.message });
+    }
   };
 
   const handleSubmitSpb = (
@@ -1146,6 +1307,7 @@ export const RplSubView: React.FC<RplSubViewProps> = ({
     setSelectedPackageId(pkg.id);
     setCallerQuery(pkg.packagePn);
     setExpandedInterchangePartIds({});
+    setCallerOrderOverrides({});
   };
 
   const allFilteredChecked =
@@ -1419,6 +1581,7 @@ export const RplSubView: React.FC<RplSubViewProps> = ({
                   setCallerQuery('');
                   setSelectedPackageId('');
                   setExpandedInterchangePartIds({});
+                  setCallerOrderOverrides({});
                 }}
                 className="w-full px-3 py-2 text-xs font-medium text-stone-300 bg-stone-800 hover:bg-stone-700 border border-stone-700 rounded-lg transition-colors whitespace-nowrap"
               >
@@ -1497,6 +1660,18 @@ export const RplSubView: React.FC<RplSubViewProps> = ({
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {canEdit && Object.keys(callerOrderOverrides).length > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleSaveCallerOptionsToPackage}
+                      className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-emerald-300 bg-emerald-950/50 hover:bg-emerald-900/50 border border-emerald-700/70 rounded-lg transition-colors whitespace-nowrap"
+                      title="Simpan pilihan Induk / Interchange yang baru disesuaikan ke Paket RPL"
+                    >
+                      <Save className="w-3.5 h-3.5" />
+                      <span>Simpan Pilihan ke Paket</span>
+                    </button>
+                  )}
+
                   {canEdit && (
                     <button
                       type="button"
@@ -1510,7 +1685,9 @@ export const RplSubView: React.FC<RplSubViewProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => handlePrintRplPackage(activePackage)}
+                    onClick={() =>
+                      handlePrintRplPackage(getPackageWithEffectiveOptions(activePackage, true))
+                    }
                     disabled={!canPrintPreview}
                     className={`flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors whitespace-nowrap ${
                       canPrintPreview
@@ -1575,7 +1752,11 @@ export const RplSubView: React.FC<RplSubViewProps> = ({
                       <button
                         type="button"
                         onClick={() =>
-                          handleOpenCreateSpbFromPackage(activePackage, selectedSpbUnitCn, false)
+                          handleOpenCreateSpbFromPackage(
+                            getPackageWithEffectiveOptions(activePackage, true),
+                            selectedSpbUnitCn,
+                            false
+                          )
                         }
                         className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg border bg-rose-500/20 text-rose-300 border-rose-500/40 hover:bg-rose-500/30 transition-colors whitespace-nowrap"
                       >
@@ -1633,6 +1814,14 @@ export const RplSubView: React.FC<RplSubViewProps> = ({
                       const liveQty = live ? Number(live.qty || 0) : 0;
                       const minStock = live ? Number(live.minStock ?? 0) : 0;
                       const isShortage = live ? liveQty < item.qtyNeeded : true;
+                      const effectiveOpt = getEffectiveOrderOption(
+                        item,
+                        live,
+                        subParts,
+                        callerOrderOverrides[item.id]
+                      );
+                      const isParentChosen = effectiveOpt.source === 'PARENT';
+                      const hasCallerOverride = Boolean(callerOrderOverrides[item.id]);
 
                       return (
                         <React.Fragment key={item.id}>
@@ -1644,7 +1833,20 @@ export const RplSubView: React.FC<RplSubViewProps> = ({
                               {live?.pn || item.pn || '-'}
                             </td>
                             <td className="py-2.5 px-3 text-stone-100 font-medium">
-                              {live?.namaPart || item.namaPart}
+                              <span>{live?.namaPart || item.namaPart}</span>
+                              {isInterchange && (
+                                <span
+                                  className={`block text-[10px] font-mono mt-0.5 ${
+                                    isParentChosen ? 'text-sky-300' : 'text-emerald-300'
+                                  }`}
+                                >
+                                  Order SPB:{' '}
+                                  {isParentChosen
+                                    ? `Induk (${effectiveOpt.pn})`
+                                    : `ALT ${effectiveOpt.pn} (${effectiveOpt.merk || '-'})`}
+                                  {hasCallerOverride ? ' · Disesuaikan' : ''}
+                                </span>
+                              )}
                               {!live && (
                                 <span className="block text-[10px] text-amber-400">
                                   Data master part tidak ditemukan (snapshot)
@@ -1671,6 +1873,7 @@ export const RplSubView: React.FC<RplSubViewProps> = ({
                                     }))
                                   }
                                   className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-sky-950/60 text-sky-300 border border-sky-800/80 hover:bg-sky-900/60 transition-colors whitespace-nowrap"
+                                  title="Klik untuk memilih Induk atau salah satu Alternatif Interchange untuk order SPB"
                                 >
                                   {isExpanded ? (
                                     <ChevronDown className="w-3 h-3" />
@@ -1709,58 +1912,173 @@ export const RplSubView: React.FC<RplSubViewProps> = ({
                             </td>
                           </tr>
 
-                          {/* Interchange preview sub-rows if expanded */}
+                          {/* Interchange selection sub-rows if expanded */}
                           {isInterchange && isExpanded && (
                             <tr className="bg-stone-950/90">
                               <td colSpan={11} className="p-3 pl-10 border-b border-stone-800">
                                 <div className="border border-sky-900/50 rounded-lg overflow-hidden bg-stone-900/60">
-                                  <div className="px-3 py-1.5 bg-sky-950/30 border-b border-sky-900/40 flex items-center gap-2 text-[11px] font-semibold text-sky-300">
-                                    <ArrowRightLeft className="w-3.5 h-3.5" />
-                                    <span>
-                                      Sub-Tabel Interchange untuk {live?.namaPart || item.namaPart} ({subParts.length} alternatif)
+                                  <div className="px-3 py-1.5 bg-sky-950/30 border-b border-sky-900/40 flex flex-wrap items-center justify-between gap-2 text-[11px] font-semibold text-sky-300">
+                                    <div className="flex items-center gap-2">
+                                      <ArrowRightLeft className="w-3.5 h-3.5" />
+                                      <span>
+                                        Pilih 1 Opsi Order SPB untuk {live?.namaPart || item.namaPart} ({subParts.length} alternatif)
+                                      </span>
+                                    </div>
+                                    <span className="text-[10px] font-normal text-sky-200/80">
+                                      Centang salah satu (Part Induk atau 1 Alternatif) — langsung dipakai saat Create SPB
                                     </span>
                                   </div>
                                   {subParts.length === 0 ? (
                                     <div className="p-3 text-[11px] text-stone-400">
-                                      Belum ada part pengganti yang terdaftar pada item ini.
+                                      Belum ada part pengganti yang terdaftar pada item ini. Part Induk otomatis dipilih.
                                     </div>
                                   ) : (
                                     <table className="w-full text-left text-[11px] border-collapse">
                                       <thead>
                                         <tr className="bg-stone-900/90 text-stone-400 border-b border-stone-800 font-mono">
-                                          <th className="py-1.5 px-2.5 w-10 text-center">No</th>
-                                          <th className="py-1.5 px-2.5">Kategori</th>
-                                          <th className="py-1.5 px-2.5">Jenis Part</th>
-                                          <th className="py-1.5 px-2.5">Merk</th>
-                                          <th className="py-1.5 px-2.5">Fungsi</th>
-                                          <th className="py-1.5 px-2.5">Nama Part Pengganti</th>
+                                          <th className="py-1.5 px-2.5 w-14 text-center">Pilih</th>
+                                          <th className="py-1.5 px-2.5 w-16 text-center">Sumber</th>
                                           <th className="py-1.5 px-2.5">Part Number (PN)</th>
-                                          <th className="py-1.5 px-2.5 text-center">Qty</th>
+                                          <th className="py-1.5 px-2.5">Nama Part</th>
+                                          <th className="py-1.5 px-2.5">Merk</th>
+                                          <th className="py-1.5 px-2.5">Kategori / Jenis</th>
+                                          <th className="py-1.5 px-2.5 text-center">Stok</th>
                                           <th className="py-1.5 px-2.5 text-center">Min Stock</th>
                                           <th className="py-1.5 px-2.5">Remark</th>
                                         </tr>
                                       </thead>
                                       <tbody className="divide-y divide-stone-800/60">
-                                        {subParts.map((sub, sIdx) => (
-                                          <tr key={sub.id} className="hover:bg-stone-800/30">
-                                            <td className="py-1.5 px-2.5 text-center font-mono text-stone-400">
-                                              {sub.noUrut || sIdx + 1}
-                                            </td>
-                                            <td className="py-1.5 px-2.5 text-stone-300">{sub.kategori}</td>
-                                            <td className="py-1.5 px-2.5 text-stone-300">{sub.jenisPart}</td>
-                                            <td className="py-1.5 px-2.5 text-stone-300">{sub.merk || '-'}</td>
-                                            <td className="py-1.5 px-2.5 text-stone-300">{sub.fungsi}</td>
-                                            <td className="py-1.5 px-2.5 text-stone-100 font-medium">{sub.namaPart}</td>
-                                            <td className="py-1.5 px-2.5 font-mono text-sky-300">{sub.pn || '-'}</td>
-                                            <td className="py-1.5 px-2.5 text-center font-mono text-stone-200">
-                                              {sub.qty} {sub.satuan || 'Pcs'}
-                                            </td>
-                                            <td className="py-1.5 px-2.5 text-center font-mono text-amber-300">
-                                              {Number(sub.minStock ?? 0)}
-                                            </td>
-                                            <td className="py-1.5 px-2.5 text-stone-400">{sub.remark || '-'}</td>
-                                          </tr>
-                                        ))}
+                                        {/* Baris Pilihan Part Induk */}
+                                        <tr
+                                          onClick={() =>
+                                            setCallerOrderOverrides((prev) => ({
+                                              ...prev,
+                                              [item.id]: buildParentOrderOption(live || item),
+                                            }))
+                                          }
+                                          className={`cursor-pointer transition-colors ${
+                                            isParentChosen
+                                              ? 'bg-emerald-950/35'
+                                              : 'hover:bg-stone-800/30'
+                                          }`}
+                                        >
+                                          <td className="py-1.5 px-2.5 text-center">
+                                            <input
+                                              type="checkbox"
+                                              checked={isParentChosen}
+                                              onChange={() =>
+                                                setCallerOrderOverrides((prev) => ({
+                                                  ...prev,
+                                                  [item.id]: buildParentOrderOption(live || item),
+                                                }))
+                                              }
+                                              onClick={(e) => e.stopPropagation()}
+                                              aria-label={`Pilih Part Induk ${live?.pn || item.pn}`}
+                                              className="w-4 h-4 accent-emerald-500 cursor-pointer"
+                                            />
+                                          </td>
+                                          <td className="py-1.5 px-2.5 text-center font-mono text-amber-300 font-semibold">
+                                            Induk
+                                          </td>
+                                          <td className="py-1.5 px-2.5 font-mono font-bold text-amber-300">
+                                            {live?.pn || item.pn || '-'}
+                                          </td>
+                                          <td className="py-1.5 px-2.5 text-stone-100 font-medium">
+                                            {live?.namaPart || item.namaPart}
+                                            {isParentChosen && (
+                                              <span className="ml-2 text-[10px] font-mono text-emerald-300 font-semibold">
+                                                [Dipilih SPB]
+                                              </span>
+                                            )}
+                                          </td>
+                                          <td className="py-1.5 px-2.5 text-stone-300">
+                                            {live?.merk || item.merk || '-'}
+                                          </td>
+                                          <td className="py-1.5 px-2.5 text-stone-300">
+                                            {live?.kategori || item.kategori} · {live?.jenisPart || item.jenisPart}
+                                          </td>
+                                          <td className="py-1.5 px-2.5 text-center font-mono text-stone-200 tabular-nums">
+                                            {live ? `${liveQty} ${live.satuan || 'Pcs'}` : '-'}
+                                          </td>
+                                          <td className="py-1.5 px-2.5 text-center font-mono text-amber-300 tabular-nums">
+                                            {live ? minStock : '-'}
+                                          </td>
+                                          <td className="py-1.5 px-2.5 text-stone-400">
+                                            {item.notes || 'Part utama katalog'}
+                                          </td>
+                                        </tr>
+
+                                        {/* Baris Pilihan Alternatif Interchange */}
+                                        {subParts.map((sub, sIdx) => {
+                                          const isSubChosen = isSubSelectedOption(effectiveOpt, sub);
+                                          return (
+                                            <tr
+                                              key={sub.id}
+                                              onClick={() =>
+                                                setCallerOrderOverrides((prev) => ({
+                                                  ...prev,
+                                                  [item.id]: buildInterchangeOrderOption(
+                                                    sub,
+                                                    live?.satuan || item.satuan
+                                                  ),
+                                                }))
+                                              }
+                                              className={`cursor-pointer transition-colors ${
+                                                isSubChosen
+                                                  ? 'bg-emerald-950/35'
+                                                  : 'hover:bg-stone-800/30'
+                                              }`}
+                                            >
+                                              <td className="py-1.5 px-2.5 text-center">
+                                                <input
+                                                  type="checkbox"
+                                                  checked={isSubChosen}
+                                                  onChange={() =>
+                                                    setCallerOrderOverrides((prev) => ({
+                                                      ...prev,
+                                                      [item.id]: buildInterchangeOrderOption(
+                                                        sub,
+                                                        live?.satuan || item.satuan
+                                                      ),
+                                                    }))
+                                                  }
+                                                  onClick={(e) => e.stopPropagation()}
+                                                  aria-label={`Pilih Alternatif ${sub.pn || sub.namaPart}`}
+                                                  className="w-4 h-4 accent-emerald-500 cursor-pointer"
+                                                />
+                                              </td>
+                                              <td className="py-1.5 px-2.5 text-center font-mono text-sky-300">
+                                                Alt #{sub.noUrut || sIdx + 1}
+                                              </td>
+                                              <td className="py-1.5 px-2.5 font-mono font-bold text-sky-300">
+                                                {sub.pn || '-'}
+                                              </td>
+                                              <td className="py-1.5 px-2.5 text-stone-100 font-medium">
+                                                {sub.namaPart}
+                                                {isSubChosen && (
+                                                  <span className="ml-2 text-[10px] font-mono text-emerald-300 font-semibold">
+                                                    [Dipilih SPB]
+                                                  </span>
+                                                )}
+                                              </td>
+                                              <td className="py-1.5 px-2.5 text-stone-300">
+                                                {sub.merk || '-'}
+                                              </td>
+                                              <td className="py-1.5 px-2.5 text-stone-300">
+                                                {sub.kategori} · {sub.jenisPart}
+                                              </td>
+                                              <td className="py-1.5 px-2.5 text-center font-mono text-stone-200 tabular-nums">
+                                                {sub.qty} {sub.satuan || 'Pcs'}
+                                              </td>
+                                              <td className="py-1.5 px-2.5 text-center font-mono text-amber-300 tabular-nums">
+                                                {Number(sub.minStock ?? 0)}
+                                              </td>
+                                              <td className="py-1.5 px-2.5 text-stone-400">
+                                                {sub.remark || '-'}
+                                              </td>
+                                            </tr>
+                                          );
+                                        })}
                                       </tbody>
                                     </table>
                                   )}
@@ -2100,6 +2418,10 @@ export const RplSubView: React.FC<RplSubViewProps> = ({
                           part.modelUnit && part.modelUnit !== '-'
                             ? part.modelUnit
                             : group.unitRefs[0]?.modelUnit || '';
+                        const selectedDraftOpt = selectedItem?.selectedOrderOption;
+                        const isDraftParentChosen =
+                          isChecked &&
+                          (!selectedDraftOpt || selectedDraftOpt.source === 'PARENT');
 
                         return (
                           <React.Fragment key={group.pnKey}>
@@ -2158,7 +2480,19 @@ export const RplSubView: React.FC<RplSubViewProps> = ({
                                 onClick={() => handleToggleMasterPartCheckbox(part)}
                                 className="py-2.5 px-3 font-medium text-stone-100 cursor-pointer"
                               >
-                                {part.namaPart}
+                                <span>{part.namaPart}</span>
+                                {isChecked && isInterchange && (
+                                  <span
+                                    className={`block text-[10px] font-mono mt-0.5 ${
+                                      isDraftParentChosen ? 'text-sky-300' : 'text-emerald-300'
+                                    }`}
+                                  >
+                                    Order SPB:{' '}
+                                    {isDraftParentChosen
+                                      ? `Induk (${part.pn || '-'})`
+                                      : `ALT ${selectedDraftOpt?.pn || '-'} (${selectedDraftOpt?.merk || '-'})`}
+                                  </span>
+                                )}
                               </td>
                               <td className="py-2.5 px-3 text-stone-300">{part.merk || '-'}</td>
                               <td className="py-2.5 px-3">
@@ -2176,7 +2510,7 @@ export const RplSubView: React.FC<RplSubViewProps> = ({
                                       }))
                                     }
                                     className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium bg-sky-950/60 text-sky-300 border border-sky-800/80 hover:bg-sky-900/60 transition-colors whitespace-nowrap"
-                                    title="Klik untuk melihat opsi Interchange yang dapat disuplai Logistik"
+                                    title="Klik untuk memilih Part Induk atau salah satu Alternatif Interchange untuk order SPB"
                                   >
                                     {isBuilderExpanded ? (
                                       <ChevronDown className="w-3 h-3" />
@@ -2239,11 +2573,11 @@ export const RplSubView: React.FC<RplSubViewProps> = ({
                                       <div className="flex items-center gap-2">
                                         <ArrowRightLeft className="w-3.5 h-3.5" />
                                         <span>
-                                          Alternatif Interchange untuk {part.namaPart} ({part.pn || '-'}) — {subParts.length} opsi
+                                          Pilih 1 Opsi Order SPB untuk {part.namaPart} ({part.pn || '-'}) — {subParts.length} alternatif
                                         </span>
                                       </div>
                                       <span className="text-[10px] font-normal text-sky-200/80">
-                                        Otomatis tampil di Print Preview agar Logistik dapat menyuplai salah satu
+                                        Centang salah satu (Part Induk atau 1 Alternatif) untuk diorder saat Create SPB &amp; tersimpan di paket
                                       </span>
                                     </div>
                                     {subParts.length === 0 ? (
@@ -2254,9 +2588,10 @@ export const RplSubView: React.FC<RplSubViewProps> = ({
                                       <table className="w-full text-left text-[11px] border-collapse">
                                         <thead>
                                           <tr className="bg-stone-900/90 text-stone-400 border-b border-stone-800 font-mono">
-                                            <th className="py-1.5 px-2.5 w-10 text-center">No</th>
+                                            <th className="py-1.5 px-2.5 w-14 text-center">Pilih</th>
+                                            <th className="py-1.5 px-2.5 w-16 text-center">Sumber</th>
                                             <th className="py-1.5 px-2.5">Part Number (PN)</th>
-                                            <th className="py-1.5 px-2.5">Nama Part Pengganti</th>
+                                            <th className="py-1.5 px-2.5">Nama Part</th>
                                             <th className="py-1.5 px-2.5">Merk</th>
                                             <th className="py-1.5 px-2.5">Kategori / Jenis</th>
                                             <th className="py-1.5 px-2.5 text-center">Stok</th>
@@ -2264,27 +2599,120 @@ export const RplSubView: React.FC<RplSubViewProps> = ({
                                           </tr>
                                         </thead>
                                         <tbody className="divide-y divide-stone-800/60">
-                                          {subParts.map((sub, sIdx) => (
-                                            <tr key={sub.id} className="hover:bg-stone-800/30">
-                                              <td className="py-1.5 px-2.5 text-center font-mono text-stone-400">
-                                                {sub.noUrut || sIdx + 1}
-                                              </td>
-                                              <td className="py-1.5 px-2.5 font-mono font-bold text-sky-300">
-                                                {sub.pn || '-'}
-                                              </td>
-                                              <td className="py-1.5 px-2.5 text-stone-100 font-medium">
-                                                {sub.namaPart}
-                                              </td>
-                                              <td className="py-1.5 px-2.5 text-stone-300">{sub.merk || '-'}</td>
-                                              <td className="py-1.5 px-2.5 text-stone-300">
-                                                {sub.kategori} · {sub.jenisPart}
-                                              </td>
-                                              <td className="py-1.5 px-2.5 text-center font-mono text-stone-200">
-                                                {sub.qty} {sub.satuan || 'Pcs'}
-                                              </td>
-                                              <td className="py-1.5 px-2.5 text-stone-400">{sub.remark || '-'}</td>
-                                            </tr>
-                                          ))}
+                                          {/* Baris Pilihan Part Induk */}
+                                          <tr
+                                            onClick={() =>
+                                              handleSelectBuilderOrderOption(
+                                                part,
+                                                buildParentOrderOption(part)
+                                              )
+                                            }
+                                            className={`cursor-pointer transition-colors ${
+                                              isDraftParentChosen
+                                                ? 'bg-emerald-950/35'
+                                                : 'hover:bg-stone-800/30'
+                                            }`}
+                                          >
+                                            <td className="py-1.5 px-2.5 text-center">
+                                              <input
+                                                type="checkbox"
+                                                checked={isDraftParentChosen}
+                                                onChange={() =>
+                                                  handleSelectBuilderOrderOption(
+                                                    part,
+                                                    buildParentOrderOption(part)
+                                                  )
+                                                }
+                                                onClick={(e) => e.stopPropagation()}
+                                                aria-label={`Pilih Part Induk ${part.pn || part.namaPart}`}
+                                                className="w-4 h-4 accent-emerald-500 cursor-pointer"
+                                              />
+                                            </td>
+                                            <td className="py-1.5 px-2.5 text-center font-mono text-amber-300 font-semibold">
+                                              Induk
+                                            </td>
+                                            <td className="py-1.5 px-2.5 font-mono font-bold text-amber-300">
+                                              {part.pn || '-'}
+                                            </td>
+                                            <td className="py-1.5 px-2.5 text-stone-100 font-medium">
+                                              {part.namaPart}
+                                              {isDraftParentChosen && (
+                                                <span className="ml-2 text-[10px] font-mono text-emerald-300 font-semibold">
+                                                  [Dipilih Order]
+                                                </span>
+                                              )}
+                                            </td>
+                                            <td className="py-1.5 px-2.5 text-stone-300">{part.merk || '-'}</td>
+                                            <td className="py-1.5 px-2.5 text-stone-300">
+                                              {part.kategori} · {part.jenisPart}
+                                            </td>
+                                            <td className="py-1.5 px-2.5 text-center font-mono text-stone-200 tabular-nums">
+                                              {part.qty} {part.satuan || 'Pcs'}
+                                            </td>
+                                            <td className="py-1.5 px-2.5 text-stone-400">
+                                              {part.remark || 'Part utama katalog'}
+                                            </td>
+                                          </tr>
+
+                                          {/* Baris Pilihan Alternatif Interchange */}
+                                          {subParts.map((sub, sIdx) => {
+                                            const isDraftSubChosen =
+                                              isChecked && isSubSelectedOption(selectedDraftOpt, sub);
+                                            return (
+                                              <tr
+                                                key={sub.id}
+                                                onClick={() =>
+                                                  handleSelectBuilderOrderOption(
+                                                    part,
+                                                    buildInterchangeOrderOption(sub, part.satuan)
+                                                  )
+                                                }
+                                                className={`cursor-pointer transition-colors ${
+                                                  isDraftSubChosen
+                                                    ? 'bg-emerald-950/35'
+                                                    : 'hover:bg-stone-800/30'
+                                                }`}
+                                              >
+                                                <td className="py-1.5 px-2.5 text-center">
+                                                  <input
+                                                    type="checkbox"
+                                                    checked={isDraftSubChosen}
+                                                    onChange={() =>
+                                                      handleSelectBuilderOrderOption(
+                                                        part,
+                                                        buildInterchangeOrderOption(sub, part.satuan)
+                                                      )
+                                                    }
+                                                    onClick={(e) => e.stopPropagation()}
+                                                    aria-label={`Pilih Alternatif ${sub.pn || sub.namaPart}`}
+                                                    className="w-4 h-4 accent-emerald-500 cursor-pointer"
+                                                  />
+                                                </td>
+                                                <td className="py-1.5 px-2.5 text-center font-mono text-sky-300">
+                                                  Alt #{sub.noUrut || sIdx + 1}
+                                                </td>
+                                                <td className="py-1.5 px-2.5 font-mono font-bold text-sky-300">
+                                                  {sub.pn || '-'}
+                                                </td>
+                                                <td className="py-1.5 px-2.5 text-stone-100 font-medium">
+                                                  {sub.namaPart}
+                                                  {isDraftSubChosen && (
+                                                    <span className="ml-2 text-[10px] font-mono text-emerald-300 font-semibold">
+                                                      [Dipilih Order]
+                                                    </span>
+                                                  )}
+                                                </td>
+                                                <td className="py-1.5 px-2.5 text-stone-300">{sub.merk || '-'}</td>
+                                                <td className="py-1.5 px-2.5 text-stone-300">
+                                                  {sub.kategori} · {sub.jenisPart}
+                                                </td>
+                                                <td className="py-1.5 px-2.5 text-center font-mono text-stone-200 tabular-nums">
+                                                  {sub.qty} {sub.satuan || 'Pcs'}
+                                                </td>
+                                                <td className="py-1.5 px-2.5 text-stone-400">{sub.remark || '-'}</td>
+                                              </tr>
+                                            );
+                                          })}
                                         </tbody>
                                       </table>
                                     )}
