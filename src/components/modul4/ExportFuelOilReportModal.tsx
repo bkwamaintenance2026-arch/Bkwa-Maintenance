@@ -37,7 +37,10 @@ import {
   Eye,
   Save,
   Check,
+  FileImage,
+  Loader2,
 } from 'lucide-react';
+import { exportGeneratedPdfToJpg } from '../../utils/pdfToJpg';
 
 interface ExportFuelOilReportModalProps {
   isOpen: boolean;
@@ -453,6 +456,38 @@ export const ExportFuelOilReportModal: React.FC<ExportFuelOilReportModalProps> =
       oilDistributions,
       periodBalance,
     });
+  };
+
+  const [isExportingJpg, setIsExportingJpg] = useState(false);
+
+  const handleExportJPG = async () => {
+    if (isExportingJpg) return;
+    setIsExportingJpg(true);
+    try {
+      const result = generateFuelOilTransactionsPDF({
+        startDate: startDate || undefined,
+        endDate: endDate || undefined,
+        reportCategory,
+        groupBy,
+        unitFilter: unitFilter !== 'ALL' ? unitFilter : undefined,
+        petugasFog,
+        petugasFogJabatan,
+        petugasInventory,
+        petugasInventoryJabatan,
+        kabagWorkshop,
+        kabagWorkshopJabatan,
+        currentUser,
+        fuelStockInputs,
+        fuelTransfers,
+        fuelDistributions,
+        outFieldFuelRecords,
+        oilDistributions,
+        periodBalance,
+      });
+      await exportGeneratedPdfToJpg(result);
+    } finally {
+      setIsExportingJpg(false);
+    }
   };
 
   // Handle Native Browser Print Preview
@@ -1614,15 +1649,31 @@ export const ExportFuelOilReportModal: React.FC<ExportFuelOilReportModalProps> =
             )}
 
             {canExport && (
-              <button
-                id="btn-export-pdf-fuel-oil-transactions"
-                type="button"
-                onClick={handleExportPDF}
-                className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-stone-950 font-black text-xs font-mono transition shadow-lg shadow-amber-500/20 active:scale-95"
-              >
-                <FileDown className="w-4 h-4" />
-                <span>Download PDF Resmi (.pdf)</span>
-              </button>
+              <>
+                <button
+                  id="btn-export-jpg-fuel-oil-transactions"
+                  type="button"
+                  onClick={handleExportJPG}
+                  disabled={isExportingJpg}
+                  className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs font-mono transition shadow-lg shadow-indigo-600/20 active:scale-95 whitespace-nowrap disabled:opacity-60"
+                >
+                  {isExportingJpg ? (
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  ) : (
+                    <FileImage className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>{isExportingJpg ? 'Menyimpan...' : 'Simpan JPG (.jpg)'}</span>
+                </button>
+                <button
+                  id="btn-export-pdf-fuel-oil-transactions"
+                  type="button"
+                  onClick={handleExportPDF}
+                  className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-stone-950 font-black text-xs font-mono transition shadow-lg shadow-amber-500/20 active:scale-95 whitespace-nowrap"
+                >
+                  <FileDown className="w-4 h-4 shrink-0" />
+                  <span>Download PDF Resmi (.pdf)</span>
+                </button>
+              </>
             )}
           </div>
         </div>

@@ -32,6 +32,8 @@ import {
   ChevronRight,
   Users,
   Save,
+  FileImage,
+  Loader2,
 } from 'lucide-react';
 import { PartRequirementModal } from './PartRequirementModal';
 import { exportDailyBreakdownToPDF, generateDailyBreakdownPDF } from '../../utils/pdfGenerator';
@@ -41,6 +43,7 @@ import {
   saveReportSignatories 
 } from '../../utils/reportSignatories';
 import { PdfPreviewModal } from '../common/PdfPreviewModal';
+import { exportGeneratedPdfToJpg } from '../../utils/pdfToJpg';
 
 interface LaporanHarianReadyBreakdownSubViewProps {
   units: AssetUnit[];
@@ -584,6 +587,32 @@ export const LaporanHarianReadyBreakdownSubView: React.FC<LaporanHarianReadyBrea
   const [showPdfPreview, setShowPdfPreview] = useState<boolean>(false);
   const [previewPdfUrl, setPreviewPdfUrl] = useState<string | null>(null);
   const [previewFilename, setPreviewFilename] = useState<string>('');
+  const [isExportingJpg, setIsExportingJpg] = useState<boolean>(false);
+
+  const handleExportJpg = async () => {
+    if (!canPrintPreview && !canExport) return;
+    if (isExportingJpg) return;
+    setIsExportingJpg(true);
+    try {
+      const result = generateDailyBreakdownPDF({
+        selectedDate,
+        formattedDate: formattedSelectedDate,
+        totalMaster: totalUnitMaster,
+        readyCount: totalReadyCount,
+        breakdownCount: totalBreakdownCount,
+        availabilityRate,
+        breakdownList: breakdownUnitsList,
+        readyList: readyUnitsFromP2H,
+        currentUser,
+        signatories,
+      });
+      await exportGeneratedPdfToJpg(result);
+    } catch (e) {
+      console.error('Gagal menyimpan JPG Laporan Harian:', e);
+    } finally {
+      setIsExportingJpg(false);
+    }
+  };
 
   // Handler Pratinjau PDF Sebelum Download / Print
   const handlePreviewPDF = () => {
@@ -1594,24 +1623,40 @@ export const LaporanHarianReadyBreakdownSubView: React.FC<LaporanHarianReadyBrea
                   PRATINJAU CETAK LAPORAN HARIAN (SIAP PRINT / PDF)
                 </span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {canPrintPreview && (
+                  <button
+                    type="button"
+                    onClick={handleExportJpg}
+                    disabled={isExportingJpg}
+                    className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs font-mono transition flex items-center gap-1.5 shadow whitespace-nowrap disabled:opacity-60"
+                    title="Simpan seluruh halaman dokumen sebagai satu gambar JPG (.jpg)"
+                  >
+                    {isExportingJpg ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <FileImage className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>{isExportingJpg ? 'Menyimpan JPG...' : 'Simpan JPG (.jpg)'}</span>
+                  </button>
+                )}
                 {canExport && (
                   <button
                     type="button"
                     onClick={handleExportPDF}
-                    className="px-4 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs font-mono transition flex items-center gap-1.5 shadow"
+                    className="px-4 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs font-mono transition flex items-center gap-1.5 shadow whitespace-nowrap"
                     title="Download File PDF Resmi (.pdf) untuk dikirim ke Head Office"
                   >
-                    <FileText className="w-3.5 h-3.5" />
+                    <FileText className="w-3.5 h-3.5 shrink-0" />
                     <span>Download PDF Resmi</span>
                   </button>
                 )}
                 <button
                   type="button"
                   onClick={handlePrint}
-                  className="px-3.5 py-1.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-200 border border-stone-700 font-bold text-xs font-mono transition flex items-center gap-1.5 shadow"
+                  className="px-3.5 py-1.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-200 border border-stone-700 font-bold text-xs font-mono transition flex items-center gap-1.5 shadow whitespace-nowrap"
                 >
-                  <Printer className="w-3.5 h-3.5 text-amber-400" />
+                  <Printer className="w-3.5 h-3.5 text-amber-400 shrink-0" />
                   <span>Cetak Browser</span>
                 </button>
                 <button

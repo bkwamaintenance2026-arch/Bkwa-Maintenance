@@ -7,10 +7,16 @@ import {
   Printer, 
   FileSpreadsheet, 
   FileText, 
+  FileImage,
+  Loader2,
+  Eye,
   Check, 
   Calendar,
   Building2
 } from 'lucide-react';
+import { PdfPreviewModal } from '../common/PdfPreviewModal';
+import { generateModul1ExportModalPDF } from '../../utils/modulePdfGenerators';
+import { exportGeneratedPdfToJpg } from '../../utils/pdfToJpg';
 
 interface ExportModalProps {
   isOpen: boolean;
@@ -26,7 +32,10 @@ export const ExportModal: React.FC<ExportModalProps> = ({
   currentUser,
 }) => {
   const [downloaded, setDownloaded] = useState(false);
-  const [viewMode, setViewMode] = useState<'dialog' | 'printPreview'>('dialog');
+  const [showPdfPreview, setShowPdfPreview] = useState(false);
+  const [previewPdfUrl, setPreviewPdfUrl] = useState<string | null>(null);
+  const [previewFilename, setPreviewFilename] = useState('');
+  const [isExportingJpg, setIsExportingJpg] = useState(false);
 
   if (!isOpen) return null;
 
@@ -91,8 +100,22 @@ export const ExportModal: React.FC<ExportModalProps> = ({
     setTimeout(() => setDownloaded(false), 3000);
   };
 
-  const handleTriggerPrint = () => {
-    window.print();
+  const handleOpenPdfPreview = () => {
+    const result = generateModul1ExportModalPDF({ units, currentUser });
+    setPreviewPdfUrl(result.blobUrl);
+    setPreviewFilename(result.filename);
+    setShowPdfPreview(true);
+  };
+
+  const handleSaveJpg = async () => {
+    if (isExportingJpg) return;
+    setIsExportingJpg(true);
+    try {
+      const result = generateModul1ExportModalPDF({ units, currentUser });
+      await exportGeneratedPdfToJpg(result);
+    } finally {
+      setIsExportingJpg(false);
+    }
   };
 
   return (
@@ -173,15 +196,31 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                 </p>
               </div>
 
-              <button
-                id="btn-trigger-print-report"
-                type="button"
-                onClick={handleTriggerPrint}
-                className="mt-4 flex items-center justify-center gap-2 w-full py-2.5 rounded-xl text-xs font-bold text-stone-950 bg-amber-500 hover:bg-amber-400 transition shadow-lg shadow-amber-500/20"
-              >
-                <Printer className="w-4 h-4" />
-                <span>Cetak / Cetak ke PDF</span>
-              </button>
+              <div className="mt-4 flex flex-col sm:flex-row gap-2">
+                <button
+                  id="btn-trigger-print-report"
+                  type="button"
+                  onClick={handleOpenPdfPreview}
+                  className="flex-1 flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl text-xs font-bold text-stone-950 bg-amber-500 hover:bg-amber-400 transition shadow-lg shadow-amber-500/20 whitespace-nowrap"
+                >
+                  <Eye className="w-4 h-4 shrink-0" />
+                  <span>Pratinjau PDF &amp; JPG</span>
+                </button>
+                <button
+                  id="btn-export-jpg-asset-modal"
+                  type="button"
+                  onClick={handleSaveJpg}
+                  disabled={isExportingJpg}
+                  className="flex items-center justify-center gap-2 py-2.5 px-3.5 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-500 transition shadow-lg shadow-indigo-600/20 whitespace-nowrap disabled:opacity-60"
+                >
+                  {isExportingJpg ? (
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                  ) : (
+                    <FileImage className="w-4 h-4 shrink-0" />
+                  )}
+                  <span>{isExportingJpg ? 'Menyimpan...' : 'Simpan JPG (.jpg)'}</span>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -241,33 +280,38 @@ export const ExportModal: React.FC<ExportModalProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-stone-800 text-[11px]">
-                  {units.map((u, i) => (
-                    <tr key={`${u.id}_${i}`} className="hover:bg-stone-800/40">
-                      <td className="py-1.5 px-3 text-stone-400">{i + 1}</td>
-                      <td className="py-1.5 px-3 font-mono font-bold text-amber-400">{u.kodeUnit}</td>
-                      <td className="py-1.5 px-3 font-medium text-stone-200 truncate max-w-[150px]">{u.namaUnit}</td>
-                      <td className="py-1.5 px-3 text-stone-400">{u.kategori}</td>
-                      <td className="py-1.5 px-3 font-bold text-[10px]">
-                        <span
-                          className={`px-1.5 py-0.5 rounded ${
-                            u.statusOperasional === 'Operasi Etika 05'
-                              ? 'text-emerald-400 bg-emerald-950/40'
-                              : u.statusOperasional === 'Operasi Etika 09'
-                              ? 'text-teal-400 bg-teal-950/40'
-                              : u.statusOperasional === 'Breakdown' || u.statusOperasional === 'BREAKDOWN'
-                              ? 'text-rose-400 bg-rose-950/40'
-                              : 'text-amber-400 bg-amber-950/40'
-                          }`}
-                        >
-                          {u.statusOperasional}
-                        </span>
-                      </td>
-                      <td className="py-1.5 px-3 text-right font-mono text-stone-200">
-                        {(u?.hourMeter ?? 0).toLocaleString('id-ID')} Jam
-                      </td>
-                      <td className="py-1.5 px-3 text-stone-400 truncate max-w-[120px]">{u.lokasiKerja}</td>
-                    </tr>
-                  ))}
+                  {units.map((u: any, i) => {
+                    const kode = u.cnNew || u.kodeUnit || '-';
+                    const nama = u.namaAlat || u.namaUnit || '-';
+                    const jenis = u.jenis || u.kategori || '-';
+                    const statusVal = u.status || u.statusOperasional || '-';
+                    const lokasi = u.loc || u.lokasiKerja || '-';
+                    return (
+                      <tr key={`${u.id}_${i}`} className="hover:bg-stone-800/40">
+                        <td className="py-1.5 px-3 text-stone-400">{i + 1}</td>
+                        <td className="py-1.5 px-3 font-mono font-bold text-amber-400">{kode}</td>
+                        <td className="py-1.5 px-3 font-medium text-stone-200 truncate max-w-[150px]">{nama}</td>
+                        <td className="py-1.5 px-3 text-stone-400">{jenis}</td>
+                        <td className="py-1.5 px-3 font-bold text-[10px]">
+                          <span
+                            className={`px-1.5 py-0.5 rounded ${
+                              String(statusVal).toLowerCase().includes('operasi')
+                                ? 'text-emerald-400 bg-emerald-950/40'
+                                : String(statusVal).toLowerCase().includes('break')
+                                ? 'text-rose-400 bg-rose-950/40'
+                                : 'text-amber-400 bg-amber-950/40'
+                            }`}
+                          >
+                            {statusVal}
+                          </span>
+                        </td>
+                        <td className="py-1.5 px-3 text-right font-mono text-stone-200">
+                          {u?.hourMeter !== undefined ? `${Number(u.hourMeter).toLocaleString('id-ID')} Jam` : u.snUnit || '-'}
+                        </td>
+                        <td className="py-1.5 px-3 text-stone-400 truncate max-w-[120px]">{lokasi}</td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -307,6 +351,19 @@ export const ExportModal: React.FC<ExportModalProps> = ({
           </button>
         </div>
       </div>
+
+      <PdfPreviewModal
+        isOpen={showPdfPreview}
+        onClose={() => setShowPdfPreview(false)}
+        title="PRATINJAU PDF & JPG - DAFTAR REGISTRASI ASSET UNIT"
+        subtitle="PT BATU KALI WELANG AMPUH • Mining & Heavy Equipment Maintenance"
+        pdfBlobUrl={previewPdfUrl}
+        filename={previewFilename}
+        onDownload={() => {
+          const result = generateModul1ExportModalPDF({ units, currentUser });
+          result.download();
+        }}
+      />
     </div>
   );
 };

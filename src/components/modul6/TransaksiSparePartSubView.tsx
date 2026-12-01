@@ -25,14 +25,23 @@ import {
   Layers,
   Check,
   PackageCheck,
-  AlertCircle
+  AlertCircle,
+  Printer,
+  FileImage,
+  Loader2
 } from 'lucide-react';
 import {
   extractBreakdownPartsJasa,
-  getAllPartSupplyTrackings
+  getAllPartSupplyTrackings,
+  isDeveloper,
+  canUserPrintPreviewModule,
+  canUserExportModule
 } from '../../utils/storage';
 import { OrderPartModal } from './OrderPartModal';
 import { PermintaanBarangModal } from './PermintaanBarangModal';
+import { PdfPreviewModal } from '../common/PdfPreviewModal';
+import { generatePurchaseRequestPDF } from '../../utils/pdfGenerator';
+import { exportGeneratedPdfToJpg } from '../../utils/pdfToJpg';
 
 interface TransaksiSparePartSubViewProps {
   breakdowns: BreakdownRecord[];
@@ -103,6 +112,33 @@ export const TransaksiSparePartSubView: React.FC<TransaksiSparePartSubViewProps>
   // Modal Detail Transaksi / PR
   const [selectedTransactionDetail, setSelectedTransactionDetail] = useState<SparePartTransaction | null>(null);
   const [selectedPRDetail, setSelectedPRDetail] = useState<PurchaseRequest | null>(null);
+  const [showPrPreview, setShowPrPreview] = useState(false);
+  const [previewPrUrl, setPreviewPrUrl] = useState<string | null>(null);
+  const [previewPrFilename, setPreviewPrFilename] = useState('');
+  const [previewTargetPR, setPreviewTargetPR] = useState<PurchaseRequest | null>(null);
+  const [isExportingPrJpg, setIsExportingPrJpg] = useState(false);
+
+  const canPrintPreview = isDeveloper(currentUser) || canUserPrintPreviewModule(currentUser, 6);
+  const canExport = isDeveloper(currentUser) || canUserExportModule(currentUser, 6);
+
+  const handleOpenPRPreview = (pr: PurchaseRequest) => {
+    const result = generatePurchaseRequestPDF({ pr, currentUser });
+    setPreviewTargetPR(pr);
+    setPreviewPrUrl(result.blobUrl);
+    setPreviewPrFilename(result.filename);
+    setShowPrPreview(true);
+  };
+
+  const handleSavePRJpg = async (pr: PurchaseRequest) => {
+    if (isExportingPrJpg) return;
+    setIsExportingPrJpg(true);
+    try {
+      const result = generatePurchaseRequestPDF({ pr, currentUser });
+      await exportGeneratedPdfToJpg(result);
+    } finally {
+      setIsExportingPrJpg(false);
+    }
+  };
 
   // Filter List Breakdown
   const filteredBreakdowns = breakdowns.filter((b) => {
@@ -790,6 +826,7 @@ export const TransaksiSparePartSubView: React.FC<TransaksiSparePartSubViewProps>
         initialItems={prInitialData.items}
         currentUser={currentUser}
         onSubmitPR={onSubmitPurchaseRequest}
+        onPrintPR={canPrintPreview ? handleOpenPRPreview : undefined}
       />
 
       {/* MODAL DETAIL TRANSAKSI */}
@@ -878,20 +915,47 @@ export const TransaksiSparePartSubView: React.FC<TransaksiSparePartSubViewProps>
       {selectedPRDetail && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
           <div className="bg-stone-900 border border-stone-800 rounded-2xl w-full max-w-2xl shadow-2xl p-6 space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-stone-800">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-stone-800">
               <div className="flex items-center gap-2">
                 <FileText className="w-5 h-5 text-rose-400" />
                 <h3 className="text-sm font-mono font-bold text-stone-100">
                   DETAIL FORM SPB: {selectedPRDetail.noPermintaan}
                 </h3>
               </div>
-              <button
-                type="button"
-                onClick={() => setSelectedPRDetail(null)}
-                className="text-stone-400 hover:text-stone-200 text-sm font-mono"
-              >
-                ✕
-              </button>
+              <div className="flex items-center gap-2">
+                {canPrintPreview && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleSavePRJpg(selectedPRDetail)}
+                      disabled={isExportingPrJpg}
+                      className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-mono font-bold transition whitespace-nowrap disabled:opacity-60"
+                    >
+                      {isExportingPrJpg ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      ) : (
+                        <FileImage className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span>{isExportingPrJpg ? 'Menyimpan...' : 'Simpan JPG'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleOpenPRPreview(selectedPRDetail)}
+                      className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-mono font-bold transition whitespace-nowrap"
+                    >
+                      <Printer className="w-3.5 h-3.5 shrink-0" />
+                      <span>Print Preview</span>
+                    </button>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setSelectedPRDetail(null)}
+                  className="text-stone-400 hover:text-stone-200 text-sm font-mono p-1"
+                >
+                  ✕
+                </button>
+              </div>
             </div>
 
             <div className="grid grid-cols-2 gap-3 p-3.5 rounded-xl bg-stone-950/70 border border-stone-800 text-xs font-mono">
@@ -981,6 +1045,23 @@ export const TransaksiSparePartSubView: React.FC<TransaksiSparePartSubViewProps>
           </div>
         </div>
       )}
+
+      <PdfPreviewModal
+        isOpen={showPrPreview}
+        onClose={() => setShowPrPreview(false)}
+        title={previewTargetPR ? `PRATINJAU PDF & JPG - ${previewTargetPR.noPermintaan}` : 'PRATINJAU FORM SPB'}
+        subtitle="PT BATU KALI WELANG AMPUH • Surat Permintaan Barang Spare Part"
+        pdfBlobUrl={previewPrUrl}
+        filename={previewPrFilename}
+        onDownload={
+          previewTargetPR && canExport
+            ? () => {
+                const result = generatePurchaseRequestPDF({ pr: previewTargetPR, currentUser });
+                result.download();
+              }
+            : undefined
+        }
+      />
     </div>
   );
 };

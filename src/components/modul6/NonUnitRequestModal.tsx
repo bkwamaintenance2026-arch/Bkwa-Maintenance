@@ -23,9 +23,15 @@ import {
   Package,
   Building,
   User,
-  Users
+  Users,
+  FileImage,
+  Eye,
+  Loader2
 } from 'lucide-react';
 import { BkwaLogo } from '../BkwaLogo';
+import { PdfPreviewModal } from '../common/PdfPreviewModal';
+import { generateNonUnitSpbPDF } from '../../utils/modulePdfGenerators';
+import { exportGeneratedPdfToJpg } from '../../utils/pdfToJpg';
 
 interface NonUnitRequestModalProps {
   isOpen: boolean;
@@ -99,6 +105,10 @@ export const NonUnitRequestModal: React.FC<NonUnitRequestModalProps> = ({
 
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string; prNo?: string } | null>(null);
   const [createdPR, setCreatedPR] = useState<NonUnitPurchaseRequest | null>(null);
+  const [showPdfPreview, setShowPdfPreview] = useState(false);
+  const [previewPdfUrl, setPreviewPdfUrl] = useState<string | null>(null);
+  const [previewFilename, setPreviewFilename] = useState('');
+  const [isExportingJpg, setIsExportingJpg] = useState(false);
 
   if (!isOpen) return null;
 
@@ -174,7 +184,22 @@ export const NonUnitRequestModal: React.FC<NonUnitRequestModalProps> = ({
   };
 
   const handlePrint = () => {
-    window.print();
+    if (!createdPR) return;
+    const result = generateNonUnitSpbPDF({ pr: createdPR, currentUser });
+    setPreviewPdfUrl(result.blobUrl);
+    setPreviewFilename(result.filename);
+    setShowPdfPreview(true);
+  };
+
+  const handleExportJpg = async () => {
+    if (!createdPR || isExportingJpg) return;
+    setIsExportingJpg(true);
+    try {
+      const result = generateNonUnitSpbPDF({ pr: createdPR, currentUser });
+      await exportGeneratedPdfToJpg(result);
+    } finally {
+      setIsExportingJpg(false);
+    }
   };
 
   return (
@@ -200,16 +225,31 @@ export const NonUnitRequestModal: React.FC<NonUnitRequestModalProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {createdPR && hasPrintAccess && (
-              <button
-                type="button"
-                onClick={handlePrint}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-mono font-bold transition shadow-sm"
-              >
-                <Printer className="w-4 h-4" />
-                <span>Cetak SPB</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={handleExportJpg}
+                  disabled={isExportingJpg}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-mono font-bold transition shadow-sm whitespace-nowrap disabled:opacity-60"
+                >
+                  {isExportingJpg ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <FileImage className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>{isExportingJpg ? 'Menyimpan...' : 'Simpan JPG (.jpg)'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handlePrint}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-mono font-bold transition shadow-sm whitespace-nowrap"
+                >
+                  <Eye className="w-4 h-4 shrink-0" />
+                  <span>Print Preview (PDF/JPG)</span>
+                </button>
+              </>
             )}
             <button
               type="button"
@@ -591,6 +631,23 @@ export const NonUnitRequestModal: React.FC<NonUnitRequestModalProps> = ({
           </div>
         </div>
       </div>
+
+      <PdfPreviewModal
+        isOpen={showPdfPreview}
+        onClose={() => setShowPdfPreview(false)}
+        title={createdPR ? `PRATINJAU PDF & JPG - ${createdPR.noPermintaan}` : 'PRATINJAU SPB NON-UNIT'}
+        subtitle="PT BATU KALI WELANG AMPUH • Surat Permintaan Barang Non-Unit"
+        pdfBlobUrl={previewPdfUrl}
+        filename={previewFilename}
+        onDownload={
+          createdPR && canExport
+            ? () => {
+                const result = generateNonUnitSpbPDF({ pr: createdPR, currentUser });
+                result.download();
+              }
+            : undefined
+        }
+      />
     </div>
   );
 };

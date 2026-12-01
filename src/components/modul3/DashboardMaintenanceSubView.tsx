@@ -24,9 +24,14 @@ import {
   Download,
   Lock,
   ArrowLeft,
-  ClipboardCheck
+  ClipboardCheck,
+  FileImage,
+  Loader2
 } from 'lucide-react';
 import { canUserExportModule, canUserPrintPreviewModule } from '../../utils/storage';
+import { PdfPreviewModal } from '../common/PdfPreviewModal';
+import { generateDashboardMaintenancePDF } from '../../utils/modulePdfGenerators';
+import { exportGeneratedPdfToJpg } from '../../utils/pdfToJpg';
 
 interface DashboardMaintenanceSubViewProps {
   breakdowns: BreakdownRecord[];
@@ -218,14 +223,51 @@ export const DashboardMaintenanceSubView: React.FC<DashboardMaintenanceSubViewPr
       .slice(0, 10); // Top 10 unit paling sering rusak
   }, [filteredBreakdowns]);
 
-  // 1. PRINT HANDLER
-  const handlePrint = () => {
-    window.print();
+  const [showPdfPreview, setShowPdfPreview] = useState(false);
+  const [previewPdfUrl, setPreviewPdfUrl] = useState<string | null>(null);
+  const [previewFilename, setPreviewFilename] = useState('');
+  const [isExportingJpg, setIsExportingJpg] = useState(false);
+
+  const buildDashboardPdfResult = () => {
+    return generateDashboardMaintenancePDF({
+      filterStartDate,
+      filterEndDate,
+      filterBulan,
+      filterTahun,
+      paStats,
+      unitPaList,
+      paretoComponentData,
+      rusakByJenisData,
+      filteredBreakdowns,
+      unitsCount: units.length,
+      currentUser,
+    });
   };
 
-  // 2. EXPORT PDF HANDLER (Menggunakan print view beresolusi tinggi yang dapat langsung disimpan sebagai PDF)
+  // 1. PRINT / PREVIEW HANDLER (PDF + Print + JPG)
+  const handlePrint = () => {
+    const result = buildDashboardPdfResult();
+    setPreviewPdfUrl(result.blobUrl);
+    setPreviewFilename(result.filename);
+    setShowPdfPreview(true);
+  };
+
+  // 2. EXPORT PDF HANDLER
   const handleExportPDF = () => {
-    window.print();
+    const result = buildDashboardPdfResult();
+    result.download();
+  };
+
+  // 2b. EXPORT JPG HANDLER
+  const handleExportJPG = async () => {
+    if (isExportingJpg) return;
+    setIsExportingJpg(true);
+    try {
+      const result = buildDashboardPdfResult();
+      await exportGeneratedPdfToJpg(result);
+    } finally {
+      setIsExportingJpg(false);
+    }
   };
 
   // 3. EXPORT EXCEL HANDLER (.csv format kompatibel dengan Excel, Google Sheets, dll)
@@ -450,18 +492,35 @@ export const DashboardMaintenanceSubView: React.FC<DashboardMaintenanceSubViewPr
 
           {/* MENU EXPORT (PDF/Word/Excel) & PRINT */}
           <div className="flex flex-wrap items-center gap-2">
-            {/* 1. PRINT BUTTON (Aktif untuk hak akses View ke atas) */}
+            {/* 1. PRINT & JPG BUTTON (Aktif untuk hak akses View ke atas) */}
             {canPrintPreview && (
-              <button
-                id="btn-print-maintenance"
-                type="button"
-                onClick={handlePrint}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-200 border border-stone-700 text-xs font-bold transition shadow"
-                title="Cetak Laporan Maintenance langsung"
-              >
-                <Printer className="w-3.5 h-3.5 text-amber-400" />
-                <span>Print</span>
-              </button>
+              <>
+                <button
+                  id="btn-print-maintenance"
+                  type="button"
+                  onClick={handlePrint}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-200 border border-stone-700 text-xs font-bold transition shadow whitespace-nowrap"
+                  title="Buka Print Preview (Cetak, PDF & Save as JPG)"
+                >
+                  <Printer className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                  <span>Print Preview</span>
+                </button>
+                <button
+                  id="btn-export-jpg-maintenance"
+                  type="button"
+                  onClick={handleExportJPG}
+                  disabled={isExportingJpg}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition shadow whitespace-nowrap disabled:opacity-60"
+                  title="Simpan Laporan Dashboard Maintenance sebagai gambar JPG"
+                >
+                  {isExportingJpg ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <FileImage className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>{isExportingJpg ? 'Menyimpan...' : 'Simpan JPG'}</span>
+                </button>
+              </>
             )}
 
             {canExport ? (
@@ -471,10 +530,10 @@ export const DashboardMaintenanceSubView: React.FC<DashboardMaintenanceSubViewPr
                   id="btn-export-pdf-maintenance"
                   type="button"
                   onClick={handleExportPDF}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-950/80 hover:bg-rose-900/80 text-rose-200 border border-rose-800 text-xs font-bold transition shadow"
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-rose-950/80 hover:bg-rose-900/80 text-rose-200 border border-rose-800 text-xs font-bold transition shadow whitespace-nowrap"
                   title="Download / Simpan sebagai PDF"
                 >
-                  <FileText className="w-3.5 h-3.5 text-rose-400" />
+                  <FileText className="w-3.5 h-3.5 text-rose-400 shrink-0" />
                   <span>Export PDF</span>
                 </button>
 
@@ -858,6 +917,16 @@ export const DashboardMaintenanceSubView: React.FC<DashboardMaintenanceSubViewPr
           </div>
         </div>
       </div>
+
+      <PdfPreviewModal
+        isOpen={showPdfPreview}
+        onClose={() => setShowPdfPreview(false)}
+        title="PRATINJAU PDF & JPG - DASHBOARD MAINTENANCE & PA"
+        subtitle="PT BATU KALI WELANG AMPUH • Divisi Alat Berat & Maintenance"
+        pdfBlobUrl={previewPdfUrl}
+        filename={previewFilename}
+        onDownload={canExport ? handleExportPDF : undefined}
+      />
     </div>
   );
 };

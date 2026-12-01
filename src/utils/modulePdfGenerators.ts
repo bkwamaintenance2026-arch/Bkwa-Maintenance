@@ -1,0 +1,1611 @@
+import jsPDF from 'jspdf';
+import autoTable from 'jspdf-autotable';
+import {
+  AssetUnit,
+  BreakdownPartJasaItem,
+  BreakdownRecord,
+  BreakdownUpdateEntry,
+  CatatanHarianManpowerRecord,
+  FleetSettingRecord,
+  NonUnitPurchaseRequest,
+  P2HRecord,
+  PartSupplyItemTracking,
+  SupplyFulfillmentStatus,
+  UserAccount,
+} from '../types';
+import { GeneratedPDFResult } from './pdfGenerator';
+
+const PRIMARY_AMBER: [number, number, number] = [180, 83, 9];
+const DARK_SLATE: [number, number, number] = [30, 41, 59];
+const MUTED_GRAY: [number, number, number] = [100, 116, 139];
+
+function finalizePdf(doc: jsPDF, filename: string, footerLabel: string): GeneratedPDFResult {
+  const totalPages = doc.getNumberOfPages();
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const pageHeight = doc.internal.pageSize.getHeight();
+
+  for (let i = 1; i <= totalPages; i++) {
+    doc.setPage(i);
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.35);
+    doc.line(14, pageHeight - 10, pageWidth - 14, pageHeight - 10);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.setTextColor(...MUTED_GRAY);
+    doc.text(
+      `PT BATU KALI WELANG AMPUH (ETIKA09) • ${footerLabel} • Halaman ${i} dari ${totalPages}`,
+      pageWidth / 2,
+      pageHeight - 6,
+      { align: 'center' }
+    );
+  }
+
+  const blob = doc.output('blob');
+  const blobUrl = URL.createObjectURL(blob);
+  const download = () => doc.save(filename);
+  return { doc, blob, blobUrl, filename, download };
+}
+
+function drawThreeSignatories(
+  doc: jsPDF,
+  startY: number,
+  cols: [
+    { title: string; name: string; role: string },
+    { title: string; name: string; role: string },
+    { title: string; name: string; role: string }
+  ]
+) {
+  const pageWidth = doc.internal.pageSize.getWidth();
+  const usable = pageWidth - 28;
+  const colW = usable / 3;
+
+  cols.forEach((col, idx) => {
+    const cx = 14 + colW * idx + colW / 2;
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8.5);
+    doc.setTextColor(...DARK_SLATE);
+    doc.text(col.title, cx, startY, { align: 'center' });
+
+    doc.setFontSize(7.5);
+    doc.setTextColor(...MUTED_GRAY);
+    doc.text(col.role, cx, startY + 4, { align: 'center' });
+
+    doc.setDrawColor(100, 116, 139);
+    doc.line(cx - 24, startY + 20, cx + 24, startY + 20);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(...DARK_SLATE);
+    doc.text(col.name, cx, startY + 24.5, { align: 'center' });
+  });
+}
+
+// ============================================================================
+// 1. MODUL 1: ExportModal Daftar Asset Unit
+// ============================================================================
+export function generateModul1ExportModalPDF({
+  units,
+  currentUser,
+}: {
+  units: AssetUnit[];
+  currentUser: UserAccount;
+}): GeneratedPDFResult {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const nowStr = new Date().toLocaleString('id-ID', { hour12: false });
+  const dateStr = new Date().toISOString().split('T')[0];
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.setTextColor(...MUTED_GRAY);
+  doc.text('MINING, QUARRY STONE CRUSHER & HEAVY EQUIPMENT MAINTENANCE', 14, 12);
+  doc.setTextColor(190, 18, 60);
+  doc.text('DOKUMEN REGISTER ASSET', 283, 12, { align: 'right' });
+
+  doc.setFontSize(15.5);
+  doc.setTextColor(...PRIMARY_AMBER);
+  doc.text('PT BATU KALI WELANG AMPUH (ETIKA09)', 148.5, 18.5, { align: 'center' });
+
+  doc.setFontSize(11);
+  doc.setTextColor(...DARK_SLATE);
+  doc.text('LAPORAN REGISTRASI ASSET FLEET ALAT BERAT', 148.5, 24, { align: 'center' });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(...MUTED_GRAY);
+  doc.text(
+    `Dicetak Oleh: ${currentUser.fullName || currentUser.username} (${currentUser.role})   |   Total Armada: ${units.length} Unit   |   Tanggal: ${nowStr}`,
+    148.5,
+    29,
+    { align: 'center' }
+  );
+  doc.setDrawColor(203, 213, 225);
+  doc.line(14, 32, 283, 32);
+
+  const rows = units.map((u: any, i) => [
+    String(i + 1),
+    u.cnNew || u.kodeUnit || '-',
+    u.namaAlat || u.namaUnit || '-',
+    u.jenis || u.kategori || '-',
+    u.brandMerk || u.merkModel || '-',
+    u.snUnit || u.noSeriRangka || '-',
+    u.status || u.statusOperasional || '-',
+    u.loc || u.lokasiKerja || '-',
+    u.operatorName || u.picOperator || '-',
+  ]);
+
+  autoTable(doc, {
+    startY: 36,
+    head: [['No', 'Kode / CN New', 'Nama Alat', 'Jenis / Kategori', 'Merk / Model', 'SN Unit', 'Status', 'Lokasi', 'Operator / PIC']],
+    body: rows,
+    theme: 'grid',
+    headStyles: { fillColor: DARK_SLATE, textColor: [255, 255, 255], fontSize: 7.5, halign: 'center' },
+    bodyStyles: { fontSize: 7.2, textColor: DARK_SLATE, cellPadding: 1.8 },
+    columnStyles: {
+      0: { halign: 'center', cellWidth: 9 },
+      1: { fontStyle: 'bold', textColor: PRIMARY_AMBER, cellWidth: 26 },
+      2: { fontStyle: 'bold', cellWidth: 42 },
+      6: { halign: 'center', fontStyle: 'bold', cellWidth: 28 },
+    },
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+    margin: { left: 14, right: 14 },
+  });
+
+  let finalY = (doc as any).lastAutoTable?.finalY || 140;
+  if (finalY > 158) {
+    doc.addPage();
+    finalY = 22;
+  } else {
+    finalY += 10;
+  }
+
+  drawThreeSignatories(doc, finalY, [
+    {
+      title: 'Petugas Input / Admin Lapangan:',
+      name: currentUser.fullName || currentUser.username,
+      role: 'PT Batu Kali Welang Ampuh',
+    },
+    {
+      title: 'Diperiksa Oleh:',
+      name: 'Staff Administrasi Workshop',
+      role: 'Administrasi',
+    },
+    {
+      title: 'Kepala Mekanik / Penanggung Jawab:',
+      name: 'Dodik Mariyadi',
+      role: 'Kabag Workshop PT BKWA',
+    },
+  ]);
+
+  return finalizePdf(doc, `Laporan_Asset_Unit_PT_BKWA_${dateStr}.pdf`, 'Daftar Asset Fleet Alat Berat');
+}
+
+// ============================================================================
+// 2. MODUL 2: Surat Perintah Lembur (CatatanHarianManpowerSubView)
+// ============================================================================
+export function generateSuratPerintahLemburPDF({
+  selectedDate,
+  formattedDate,
+  items,
+  lemburCount,
+  totalLemburHoursDecimal,
+  signatories,
+  defaultAdminName,
+  kabagWorkshopName,
+  calculateDuration,
+}: {
+  selectedDate: string;
+  formattedDate: string;
+  items: CatatanHarianManpowerRecord[];
+  lemburCount: number;
+  totalLemburHoursDecimal: number;
+  signatories: {
+    pembuatName?: string;
+    pembuatJabatan?: string;
+    diperiksaName?: string;
+    diperiksaJabatan?: string;
+    menyetujuiName?: string;
+    menyetujuiJabatan?: string;
+  };
+  defaultAdminName: string;
+  kabagWorkshopName: string;
+  calculateDuration: (start?: string, stop?: string, ist?: string) => { formatted: string };
+}): GeneratedPDFResult {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const nowStr = new Date().toLocaleString('id-ID', { hour12: false });
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(15);
+  doc.setTextColor(...PRIMARY_AMBER);
+  doc.text('PT. BATU KALI WELANG AMPUH (ETIKA09)', 148.5, 14, { align: 'center' });
+
+  doc.setFontSize(11.5);
+  doc.setTextColor(...DARK_SLATE);
+  doc.text('SURAT PERINTAH LEMBUR', 148.5, 20, { align: 'center' });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(...MUTED_GRAY);
+  doc.text(
+    `DIVISI OPERATION & WORKSHOP — QUARRY PURWOSARI, PASURUAN  •  Tanggal: ${formattedDate} (${selectedDate})  •  Dicetak: ${nowStr}`,
+    148.5,
+    25,
+    { align: 'center' }
+  );
+
+  doc.setDrawColor(30, 41, 59);
+  doc.setLineWidth(0.5);
+  doc.line(14, 27.5, 283, 27.5);
+
+  const cards = [
+    { label: 'TANGGAL PENUGASAN', val: selectedDate },
+    { label: 'TOTAL PERSONIL', val: `${items.length} Orang` },
+    { label: 'PERSONIL LEMBUR', val: `${lemburCount} Orang` },
+    { label: 'TOTAL JAM LEMBUR', val: `${totalLemburHoursDecimal} Jam` },
+  ];
+  cards.forEach((c, idx) => {
+    const x = 14 + idx * 68;
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(203, 213, 225);
+    doc.roundedRect(x, 30, 64, 11, 1.5, 1.5, 'FD');
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.5);
+    doc.setTextColor(...MUTED_GRAY);
+    doc.text(c.label, x + 32, 34, { align: 'center' });
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.setTextColor(...DARK_SLATE);
+    doc.text(c.val, x + 32, 39, { align: 'center' });
+  });
+
+  const body =
+    items.length > 0
+      ? items.map((item, idx) => {
+          const dur = calculateDuration(item.jamStart, item.jamStop, item.istirahat);
+          return [
+            String(idx + 1),
+            `${item.nama}\n${item.jabatan || 'Workshop'}${item.nik ? ` • NIK: ${item.nik}` : ''}`,
+            item.jamStart || '07:00',
+            item.jamStop || '16:00',
+            item.istirahat || '-',
+            item.durasiLembur || dur.formatted,
+            `${item.keterangan || 'Lembur'}${item.catatan ? `\n${item.catatan}` : ''}`,
+            `Paraf (${idx + 1})`,
+          ];
+        })
+      : [['-', `Tidak ada catatan lembur untuk tanggal ${selectedDate}`, '-', '-', '-', '-', '-', '-']];
+
+  autoTable(doc, {
+    startY: 44,
+    head: [['NO', 'NAMA KARYAWAN', 'JAM MULAI', 'JAM SELESAI', 'ISTIRAHAT', 'DURASI', 'KETERANGAN / PEKERJAAN', 'TANDATANGAN']],
+    body,
+    theme: 'grid',
+    headStyles: { fillColor: DARK_SLATE, textColor: [255, 255, 255], fontSize: 7.5, halign: 'center' },
+    bodyStyles: { fontSize: 7.5, textColor: DARK_SLATE, cellPadding: 2, valign: 'middle' },
+    columnStyles: {
+      0: { halign: 'center', cellWidth: 10 },
+      1: { fontStyle: 'bold', cellWidth: 52 },
+      2: { halign: 'center', cellWidth: 20 },
+      3: { halign: 'center', cellWidth: 22 },
+      4: { halign: 'center', cellWidth: 20 },
+      5: { halign: 'center', fontStyle: 'bold', cellWidth: 24 },
+      6: { cellWidth: 'auto' },
+      7: { halign: 'center', cellWidth: 30, textColor: MUTED_GRAY },
+    },
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+    margin: { left: 14, right: 14 },
+  });
+
+  let finalY = (doc as any).lastAutoTable?.finalY || 140;
+  if (finalY > 158) {
+    doc.addPage();
+    finalY = 22;
+  } else {
+    finalY += 10;
+  }
+
+  drawThreeSignatories(doc, finalY, [
+    {
+      title: 'Dibuat Oleh:',
+      name: signatories.pembuatName || defaultAdminName,
+      role: signatories.pembuatJabatan || 'Administrasi Workshop',
+    },
+    {
+      title: 'Diperiksa Oleh:',
+      name: signatories.diperiksaName || kabagWorkshopName,
+      role: signatories.diperiksaJabatan || 'Kabag Workshop',
+    },
+    {
+      title: 'Menyetujui:',
+      name: signatories.menyetujuiName || 'HRD & GA',
+      role: signatories.menyetujuiJabatan || 'HRD / Management',
+    },
+  ]);
+
+  return finalizePdf(
+    doc,
+    `Surat_Perintah_Lembur_PT_BKWA_${selectedDate || new Date().toISOString().split('T')[0]}.pdf`,
+    'Surat Perintah Lembur Karyawan'
+  );
+}
+
+// ============================================================================
+// 3. MODUL 3: Dashboard Maintenance & Physical Availability (PA)
+// ============================================================================
+export function generateDashboardMaintenancePDF({
+  filterStartDate,
+  filterEndDate,
+  filterBulan,
+  filterTahun,
+  paStats,
+  unitPaList,
+  paretoComponentData,
+  rusakByJenisData,
+  filteredBreakdowns,
+  unitsCount,
+  currentUser,
+}: {
+  filterStartDate: string;
+  filterEndDate: string;
+  filterBulan: string;
+  filterTahun: string;
+  paStats: {
+    paPercentage: string;
+    totalDowntimeHours: number;
+    availableHours: number;
+    standardCalendarHours: number;
+  };
+  unitPaList: Array<{
+    cn: string;
+    nama: string;
+    jenis: string;
+    breakdownCount: number;
+    downtimeHours: number;
+    pa: string;
+    isBreakdownNow: boolean;
+  }>;
+  paretoComponentData: Array<{ component: string; count: number; percentage: string }>;
+  rusakByJenisData: Array<{ jenis: string; count: number }>;
+  filteredBreakdowns: BreakdownRecord[];
+  unitsCount: number;
+  currentUser?: UserAccount | null;
+}): GeneratedPDFResult {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const nowStr = new Date().toLocaleString('id-ID', { hour12: false });
+  const dateStr = new Date().toISOString().split('T')[0];
+  const exporterName = currentUser?.fullName || currentUser?.username || 'Admin Workshop';
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.setTextColor(...MUTED_GRAY);
+  doc.text('DIVISI ALAT BERAT & PERAWATAN ARMADA (MAINTENANCE)', 14, 11);
+  doc.setTextColor(190, 18, 60);
+  doc.text('LAPORAN DASHBOARD MAINTENANCE', 283, 11, { align: 'right' });
+
+  doc.setFontSize(15);
+  doc.setTextColor(...PRIMARY_AMBER);
+  doc.text('PT BATU KALI WELANG AMPUH (ETIKA09)', 148.5, 17, { align: 'center' });
+
+  doc.setFontSize(11);
+  doc.setTextColor(...DARK_SLATE);
+  doc.text('LAPORAN EKSEKUTIF PHYSICAL AVAILABILITY (PA) & ANALISIS BREAKDOWN', 148.5, 22.5, { align: 'center' });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.8);
+  doc.setTextColor(...MUTED_GRAY);
+  doc.text(
+    `Periode: ${filterStartDate || 'Awal'} s/d ${filterEndDate || 'Kini'} (Bln: ${filterBulan || 'Semua'}, Thn: ${filterTahun || 'Semua'})   |   Dicetak: ${nowStr}   |   Oleh: ${exporterName}`,
+    148.5,
+    27.5,
+    { align: 'center' }
+  );
+  doc.setDrawColor(203, 213, 225);
+  doc.line(14, 30, 283, 30);
+
+  const cards = [
+    { label: 'RATA-RATA PA ARMADA', val: `${paStats.paPercentage}%` },
+    { label: 'TOTAL DOWNTIME', val: `${paStats.totalDowntimeHours} Jam` },
+    { label: 'TOTAL ARMADA', val: `${unitsCount} Unit` },
+    { label: 'INSIDEN BREAKDOWN', val: `${filteredBreakdowns.length} Kasus` },
+  ];
+  cards.forEach((c, idx) => {
+    const x = 14 + idx * 68;
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(203, 213, 225);
+    doc.roundedRect(x, 32.5, 64, 11, 1.5, 1.5, 'FD');
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.5);
+    doc.setTextColor(...MUTED_GRAY);
+    doc.text(c.label, x + 32, 36.5, { align: 'center' });
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9.5);
+    doc.setTextColor(...DARK_SLATE);
+    doc.text(c.val, x + 32, 41.5, { align: 'center' });
+  });
+
+  // Tabel 1: PA per Unit
+  autoTable(doc, {
+    startY: 46,
+    head: [['No', 'CN New', 'Nama Alat', 'Jenis', 'Frekuensi BD', 'Downtime (Jam)', 'PA (%)', 'Status Saat Ini']],
+    body: unitPaList.map((u, idx) => [
+      String(idx + 1),
+      u.cn,
+      u.nama || '-',
+      u.jenis || '-',
+      `${u.breakdownCount} Kali`,
+      `${u.downtimeHours} Jam`,
+      `${u.pa}%`,
+      u.isBreakdownNow ? 'BREAKDOWN' : 'OPERASI / READY',
+    ]),
+    theme: 'grid',
+    headStyles: { fillColor: DARK_SLATE, textColor: [255, 255, 255], fontSize: 7.2, halign: 'center' },
+    bodyStyles: { fontSize: 7, textColor: DARK_SLATE, cellPadding: 1.5 },
+    columnStyles: {
+      0: { halign: 'center', cellWidth: 9 },
+      1: { fontStyle: 'bold', textColor: PRIMARY_AMBER, cellWidth: 24 },
+      4: { halign: 'center', cellWidth: 22 },
+      5: { halign: 'right', cellWidth: 24 },
+      6: { halign: 'center', fontStyle: 'bold', cellWidth: 18 },
+      7: { halign: 'center', fontStyle: 'bold', cellWidth: 32 },
+    },
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+    margin: { left: 14, right: 14 },
+  });
+
+  // Tabel 2: Pareto Komponen & Jenis
+  let nextY = ((doc as any).lastAutoTable?.finalY || 90) + 6;
+  if (paretoComponentData.length > 0 || rusakByJenisData.length > 0) {
+    autoTable(doc, {
+      startY: nextY,
+      head: [['Pareto Komponen Rusak', 'Jumlah Kasus', 'Persentase (%)']],
+      body: paretoComponentData.map((p) => [p.component, `${p.count} Kasus`, `${p.percentage}%`]),
+      theme: 'grid',
+      headStyles: { fillColor: [180, 83, 9], textColor: [255, 255, 255], fontSize: 7.2, halign: 'center' },
+      bodyStyles: { fontSize: 7, textColor: DARK_SLATE, cellPadding: 1.5 },
+      columnStyles: { 1: { halign: 'center', cellWidth: 35 }, 2: { halign: 'center', cellWidth: 35 } },
+      margin: { left: 14, right: 152 },
+    });
+    const paretoEndY = (doc as any).lastAutoTable?.finalY || nextY;
+
+    autoTable(doc, {
+      startY: nextY,
+      head: [['Jenis Alat', 'Jumlah Insiden Kerusakan']],
+      body: rusakByJenisData.map((j) => [j.jenis, `${j.count} Kasus`]),
+      theme: 'grid',
+      headStyles: { fillColor: [37, 99, 235], textColor: [255, 255, 255], fontSize: 7.2, halign: 'center' },
+      bodyStyles: { fontSize: 7, textColor: DARK_SLATE, cellPadding: 1.5 },
+      columnStyles: { 1: { halign: 'center', cellWidth: 40 } },
+      margin: { left: 154, right: 14 },
+    });
+    nextY = Math.max(paretoEndY, (doc as any).lastAutoTable?.finalY || nextY) + 6;
+  }
+
+  // Tabel 3: Detail Breakdown Terfilter
+  if (filteredBreakdowns.length > 0) {
+    autoTable(doc, {
+      startY: nextY,
+      head: [['No', 'No MO / Notif', 'Tanggal', 'No Unit', 'Nama Alat', 'Komponen', 'Status', 'Progress', 'PIC']],
+      body: filteredBreakdowns.map((b, i) => [
+        String(i + 1),
+        b.noMaintenanceOrder || b.noNotifikasi || '-',
+        `${b.tanggal} ${b.jamBreakdown || ''}`.trim(),
+        b.noUnit,
+        b.namaAlat || '-',
+        b.component || '-',
+        b.statusUnit || '-',
+        b.progress || '-',
+        [b.pic1, b.pic2, b.pic3].filter(Boolean).join(', ') || '-',
+      ]),
+      theme: 'grid',
+      headStyles: { fillColor: DARK_SLATE, textColor: [255, 255, 255], fontSize: 7.2, halign: 'center' },
+      bodyStyles: { fontSize: 6.8, textColor: DARK_SLATE, cellPadding: 1.5 },
+      columnStyles: {
+        0: { halign: 'center', cellWidth: 9 },
+        1: { fontStyle: 'bold', textColor: PRIMARY_AMBER, cellWidth: 26 },
+        3: { fontStyle: 'bold', cellWidth: 22 },
+      },
+      alternateRowStyles: { fillColor: [248, 250, 252] },
+      margin: { left: 14, right: 14 },
+    });
+  }
+
+  let finalY = (doc as any).lastAutoTable?.finalY || 140;
+  if (finalY > 158) {
+    doc.addPage();
+    finalY = 22;
+  } else {
+    finalY += 10;
+  }
+
+  drawThreeSignatories(doc, finalY, [
+    { title: 'Dibuat Oleh:', name: exporterName, role: 'Administrasi Workshop' },
+    { title: 'Diperiksa Oleh:', name: 'Staff Administrasi', role: 'Administrasi Workshop' },
+    { title: 'Disetujui Oleh:', name: 'Dodik Mariyadi', role: 'Kabag Workshop PT BKWA' },
+  ]);
+
+  return finalizePdf(doc, `Laporan_Dashboard_Maintenance_PT_BKWA_${dateStr}.pdf`, 'Dashboard Maintenance & Physical Availability');
+}
+
+// ============================================================================
+// 4. MODUL 3: Monitoring Breakdown & Single MO Progress
+// ============================================================================
+export function generateMonitoringBreakdownPDF({
+  sortedBreakdowns,
+  stats,
+  expandedMoIds,
+  getLatestUpdate,
+  calculateDowntimeFn,
+  getSortedUpdatesFn,
+  extractPartsFn,
+  draftPartsById,
+  signatories,
+  currentTimeStr,
+}: {
+  sortedBreakdowns: BreakdownRecord[];
+  stats: { total: number; criticalCount: number; severeCount: number; avgHours: string | number };
+  expandedMoIds: Set<string>;
+  getLatestUpdate: (b: BreakdownRecord) => BreakdownUpdateEntry | null;
+  calculateDowntimeFn: (tanggal: string, jamBreakdown?: string) => { formatted: string };
+  getSortedUpdatesFn: (b: BreakdownRecord) => BreakdownUpdateEntry[];
+  extractPartsFn: (b: BreakdownRecord) => Array<{
+    no: number;
+    jenis: 'Part' | 'Jasa';
+    namaPart: string;
+    partNumber: string;
+    qty: number;
+    satuan: string;
+    tanggalRequest?: string;
+  }>;
+  draftPartsById: Record<string, BreakdownPartJasaItem[]>;
+  signatories: {
+    pembuatName?: string;
+    pembuatJabatan?: string;
+    diperiksaName?: string;
+    diperiksaJabatan?: string;
+    disetujuiName?: string;
+    disetujuiJabatan?: string;
+  };
+  currentTimeStr: string;
+}): GeneratedPDFResult {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const dateStr = new Date().toISOString().split('T')[0];
+  const todayText = new Date().toLocaleDateString('id-ID', {
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  });
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(15);
+  doc.setTextColor(...PRIMARY_AMBER);
+  doc.text('PT. BATU KALI WELANG AMPUH (ETIKA09)', 148.5, 14, { align: 'center' });
+
+  doc.setFontSize(11);
+  doc.setTextColor(...DARK_SLATE);
+  doc.text('LAPORAN MONITORING UNIT BREAKDOWN & REALTIME DOWNTIME ALAT BERAT', 148.5, 19.5, { align: 'center' });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(...MUTED_GRAY);
+  doc.text(`Quarry Purwosari, Pasuruan - Jawa Timur • Dicetak: ${todayText} pk ${currentTimeStr} WIB`, 148.5, 24.5, {
+    align: 'center',
+  });
+  doc.setDrawColor(30, 41, 59);
+  doc.line(14, 27, 283, 27);
+
+  const cards = [
+    { label: 'TOTAL UNIT BD', val: `${stats.total} Unit` },
+    { label: '> 24 JAM', val: `${stats.criticalCount} Unit` },
+    { label: 'KRITIS (> 72 JAM)', val: `${stats.severeCount} Unit` },
+    { label: 'RATA-RATA DOWNTIME', val: `${stats.avgHours} Jam` },
+  ];
+  cards.forEach((c, idx) => {
+    const x = 14 + idx * 68;
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(203, 213, 225);
+    doc.roundedRect(x, 29.5, 64, 10.5, 1.5, 1.5, 'FD');
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.5);
+    doc.setTextColor(...MUTED_GRAY);
+    doc.text(c.label, x + 32, 33.5, { align: 'center' });
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.setTextColor(...DARK_SLATE);
+    doc.text(c.val, x + 32, 38.2, { align: 'center' });
+  });
+
+  const bodyRows: any[] = [];
+  sortedBreakdowns.forEach((b, idx) => {
+    const dt = calculateDowntimeFn(b.tanggal, b.jamBreakdown);
+    const latest = getLatestUpdate(b);
+    const tipe = b.breakdownType === 'SCHEDULE' ? 'SC' : b.breakdownType === 'ACCIDENT' ? 'Acc' : 'Uns';
+    bodyRows.push([
+      String(idx + 1),
+      `${b.noUnit} (${b.namaAlat || '-'})`,
+      tipe,
+      b.noMaintenanceOrder || b.noNotifikasi,
+      `${b.tanggal} pk ${b.jamBreakdown || '-'}`,
+      `[${b.component || 'Other'}] ${b.detailProblem || '-'}`,
+      latest?.detailKerusakan || latest?.detailPekerjaan || b.detailKerusakan || '-',
+      [latest?.pic1, latest?.pic2, latest?.pic3].filter(Boolean).join(', ') || '-',
+      dt.formatted,
+      latest?.statusUnit || b.statusUnit || 'BREAKDOWN',
+    ]);
+
+    if (expandedMoIds.has(b.id)) {
+      const updates = getSortedUpdatesFn(b);
+      const savedParts = extractPartsFn(b);
+      const draftParts = (draftPartsById[b.id] || []).filter((dp) => {
+        const dn = (dp.namaPart || '').trim().toLowerCase();
+        const dpn = (dp.partNumber || '').trim().toLowerCase();
+        return !savedParts.some(
+          (sp) => sp.namaPart.trim().toLowerCase() === dn && (sp.partNumber === '-' ? '' : sp.partNumber).trim().toLowerCase() === dpn
+        );
+      });
+      const detailLines: string[] = [];
+      if (updates.length > 0) {
+        detailLines.push(
+          'Log Update: ' +
+            updates
+              .slice(0, 6)
+              .map(
+                (u, ui) =>
+                  `${ui === 0 ? '#Terbaru' : `#${updates.length - ui}`} (${u.tanggal} ${u.jamStart || ''}): ${u.detailKerusakan || u.detailPekerjaan || '-'} [${u.progress || '-'}]`
+              )
+              .join(' | ')
+        );
+      }
+      if (savedParts.length > 0 || draftParts.length > 0) {
+        const allParts = [
+          ...savedParts.map((p) => `[${p.jenis}] ${p.namaPart} (${p.partNumber || '-'}) x${p.qty} ${p.satuan}`),
+          ...draftParts.map((p) => `[${p.jenis || 'Part'}] ${p.namaPart} (${p.partNumber || '-'}) x${p.qty} ${p.satuan} [Draft]`),
+        ];
+        detailLines.push('Kebutuhan Part & Jasa: ' + allParts.join('; '));
+      }
+      if (detailLines.length > 0) {
+        bodyRows.push([
+          {
+            content: detailLines.join('\n'),
+            colSpan: 10,
+            styles: { fillColor: [255, 251, 235], fontSize: 6.5, textColor: [71, 85, 105] },
+          },
+        ]);
+      }
+    }
+  });
+
+  autoTable(doc, {
+    startY: 43,
+    head: [['No', 'Unit Alat', 'Tipe', 'No. MO', 'Mulai Breakdown', 'Komponen & Problem', 'Pekerjaan Terakhir', 'PIC Mekanik', 'Downtime', 'Status']],
+    body: bodyRows,
+    theme: 'grid',
+    headStyles: { fillColor: DARK_SLATE, textColor: [255, 255, 255], fontSize: 7, halign: 'center' },
+    bodyStyles: { fontSize: 6.8, textColor: DARK_SLATE, cellPadding: 1.6 },
+    columnStyles: {
+      0: { halign: 'center', cellWidth: 8 },
+      1: { fontStyle: 'bold', cellWidth: 28 },
+      2: { halign: 'center', cellWidth: 11 },
+      3: { fontStyle: 'bold', cellWidth: 20 },
+      8: { fontStyle: 'bold', cellWidth: 22 },
+      9: { halign: 'center', fontStyle: 'bold', cellWidth: 22 },
+    },
+    margin: { left: 14, right: 14 },
+  });
+
+  let finalY = (doc as any).lastAutoTable?.finalY || 140;
+  if (finalY > 158) {
+    doc.addPage();
+    finalY = 22;
+  } else {
+    finalY += 10;
+  }
+
+  drawThreeSignatories(doc, finalY, [
+    {
+      title: 'Dibuat Oleh:',
+      name: signatories.pembuatName || '....................',
+      role: signatories.pembuatJabatan || 'Administrasi',
+    },
+    {
+      title: 'Diperiksa Oleh:',
+      name: signatories.diperiksaName || '....................',
+      role: signatories.diperiksaJabatan || 'Supervisor Maintenance',
+    },
+    {
+      title: 'Disetujui Oleh:',
+      name: signatories.disetujuiName || 'DODIK MARIYADI',
+      role: signatories.disetujuiJabatan || 'Kabag Workshop',
+    },
+  ]);
+
+  return finalizePdf(
+    doc,
+    `Laporan_Monitoring_Breakdown_PT_BKWA_${dateStr}.pdf`,
+    'Monitoring Unit Breakdown & Realtime Downtime'
+  );
+}
+
+export function generateSingleMoProgressPDF({
+  record,
+  moRef,
+  mergedParts,
+  sortedUpdates,
+  downtimeFormatted,
+  signatories,
+  currentTimeStr,
+}: {
+  record: BreakdownRecord;
+  moRef: string;
+  mergedParts: Array<{
+    jenis: string;
+    namaPart: string;
+    partNumber: string;
+    qty: number;
+    satuan: string;
+    tanggalRequest?: string;
+    supplyStatus: string;
+    tanggalSupply?: string;
+    isDraft?: boolean;
+  }>;
+  sortedUpdates: BreakdownUpdateEntry[];
+  downtimeFormatted: string;
+  signatories: {
+    pembuatName?: string;
+    pembuatJabatan?: string;
+    diperiksaName?: string;
+    diperiksaJabatan?: string;
+    disetujuiName?: string;
+    disetujuiJabatan?: string;
+  };
+  currentTimeStr: string;
+}): GeneratedPDFResult {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const todayText = new Date().toLocaleDateString('id-ID', {
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  });
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(15);
+  doc.setTextColor(...PRIMARY_AMBER);
+  doc.text('PT. BATU KALI WELANG AMPUH (ETIKA09)', 148.5, 13, { align: 'center' });
+
+  doc.setFontSize(11);
+  doc.setTextColor(...DARK_SLATE);
+  doc.text('LEMBAR UPDATE PROGRES PERBAIKAN, KEBUTUHAN PART & SPK UNIT', 148.5, 18.5, { align: 'center' });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(...MUTED_GRAY);
+  doc.text(`Quarry Purwosari, Pasuruan - Jawa Timur • Dicetak: ${todayText} pk ${currentTimeStr} WIB`, 148.5, 23.5, {
+    align: 'center',
+  });
+  doc.setDrawColor(30, 41, 59);
+  doc.line(14, 26, 283, 26);
+
+  autoTable(doc, {
+    startY: 29,
+    theme: 'grid',
+    styles: { fontSize: 7.5, cellPadding: 1.6, textColor: DARK_SLATE },
+    columnStyles: {
+      0: { fontStyle: 'bold', cellWidth: 34, fillColor: [248, 250, 252] },
+      1: { cellWidth: 100 },
+      2: { fontStyle: 'bold', cellWidth: 34, fillColor: [248, 250, 252] },
+      3: { cellWidth: 'auto' },
+    },
+    body: [
+      ['No. Reff MO', moRef, 'Unit Alat', `${record.noUnit} (${record.namaAlat || '-'})`],
+      ['Tipe & Status', `${record.breakdownType || 'UNSCHEDULE'} • ${record.statusUnit || 'BREAKDOWN'}`, 'Waktu Breakdown', `${record.tanggal} pk ${record.jamBreakdown || '-'}`],
+      ['Komponen & Problem', `[${record.component || 'Other'}] ${record.detailProblem || '-'}`, 'Downtime Berjalan', downtimeFormatted],
+    ],
+    margin: { left: 14, right: 14 },
+  });
+
+  let curY = ((doc as any).lastAutoTable?.finalY || 50) + 5;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(...DARK_SLATE);
+  doc.text(`DAFTAR KEBUTUHAN SPARE PART & JASA PERBAIKAN (${mergedParts.length} Item):`, 14, curY);
+
+  autoTable(doc, {
+    startY: curY + 2,
+    head: [['No', 'Jenis', 'Nama Spare Part / Jasa', 'Part Number', 'Qty', 'Satuan', 'Tgl Req', 'Status Supply']],
+    body:
+      mergedParts.length > 0
+        ? mergedParts.map((it, idx) => [
+            String(idx + 1),
+            it.jenis,
+            `${it.namaPart}${it.isDraft ? ' [Draft Form]' : ''}`,
+            it.partNumber || '-',
+            String(it.qty),
+            it.satuan,
+            it.tanggalRequest || '-',
+            it.supplyStatus === 'TERPENUHI'
+              ? `TERPENUHI${it.tanggalSupply ? ` (${it.tanggalSupply})` : ''}`
+              : it.supplyStatus === 'PARSIAL'
+              ? 'PARSIAL'
+              : it.supplyStatus === 'DRAFT'
+              ? 'DRAFT'
+              : 'OUTSTANDING',
+          ])
+        : [['-', '-', 'Belum ada kebutuhan Spare Part / Jasa yang dicatat.', '-', '-', '-', '-', '-']],
+    theme: 'grid',
+    headStyles: { fillColor: DARK_SLATE, textColor: [255, 255, 255], fontSize: 7.2, halign: 'center' },
+    bodyStyles: { fontSize: 7, textColor: DARK_SLATE, cellPadding: 1.5 },
+    columnStyles: {
+      0: { halign: 'center', cellWidth: 9 },
+      1: { halign: 'center', fontStyle: 'bold', cellWidth: 16 },
+      4: { halign: 'right', fontStyle: 'bold', cellWidth: 14 },
+      5: { halign: 'center', cellWidth: 18 },
+      6: { halign: 'center', cellWidth: 22 },
+      7: { halign: 'center', fontStyle: 'bold', cellWidth: 34 },
+    },
+    margin: { left: 14, right: 14 },
+  });
+
+  curY = ((doc as any).lastAutoTable?.finalY || 95) + 6;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(...DARK_SLATE);
+  doc.text('RUNTUTAN TINDAKAN & LOG PERBAIKAN MEKANIK (Terbaru di Atas):', 14, curY);
+
+  autoTable(doc, {
+    startY: curY + 2,
+    head: [['Urutan', 'Waktu Pengerjaan', 'Tindakan / Uraian Pekerjaan', 'Progress', 'Status', 'Teknisi / PIC', 'Kebutuhan Part / Remark']],
+    body:
+      sortedUpdates.length > 0
+        ? sortedUpdates.map((upd, idx) => {
+            const partsStr =
+              upd.partsJasa && upd.partsJasa.length > 0
+                ? upd.partsJasa
+                    .map((p) => `[${p.jenis || 'Part'}] ${p.namaPart}${p.partNumber ? ` (PN: ${p.partNumber})` : ''} — ${p.qty} ${p.satuan}`)
+                    .join('; ') + (upd.remark ? ` | Remark: ${upd.remark}` : '')
+                : upd.remark || '-';
+            return [
+              idx === 0 ? '#Terbaru' : `#${sortedUpdates.length - idx}`,
+              `${upd.tanggal} pk ${upd.jamStart || '-'} ${upd.jamFinish ? `s/d ${upd.jamFinish}` : ''}`.trim(),
+              upd.detailKerusakan || upd.detailPekerjaan || '-',
+              upd.progress || '-',
+              upd.statusUnit || '-',
+              [upd.pic1, upd.pic2, upd.pic3].filter(Boolean).join(', ') || '-',
+              partsStr,
+            ];
+          })
+        : [['-', '-', 'Belum ada catatan update perbaikan.', '-', '-', '-', '-']],
+    theme: 'grid',
+    headStyles: { fillColor: DARK_SLATE, textColor: [255, 255, 255], fontSize: 7.2, halign: 'center' },
+    bodyStyles: { fontSize: 7, textColor: DARK_SLATE, cellPadding: 1.5 },
+    columnStyles: {
+      0: { halign: 'center', fontStyle: 'bold', cellWidth: 16 },
+      1: { cellWidth: 36 },
+      3: { halign: 'center', cellWidth: 22 },
+      4: { halign: 'center', fontStyle: 'bold', cellWidth: 22 },
+      5: { cellWidth: 32 },
+    },
+    margin: { left: 14, right: 14 },
+  });
+
+  let finalY = (doc as any).lastAutoTable?.finalY || 140;
+  if (finalY > 158) {
+    doc.addPage();
+    finalY = 22;
+  } else {
+    finalY += 10;
+  }
+
+  drawThreeSignatories(doc, finalY, [
+    {
+      title: 'Dibuat Oleh:',
+      name: signatories.pembuatName || '....................',
+      role: signatories.pembuatJabatan || 'Administrasi',
+    },
+    {
+      title: 'Diperiksa Oleh:',
+      name: signatories.diperiksaName || '....................',
+      role: signatories.diperiksaJabatan || 'Supervisor Maintenance',
+    },
+    {
+      title: 'Disetujui Oleh:',
+      name: signatories.disetujuiName || 'DODIK MARIYADI',
+      role: signatories.disetujuiJabatan || 'Kabag Workshop',
+    },
+  ]);
+
+  const cleanMo = (moRef || 'MO').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const cleanUnit = (record.noUnit || 'UNIT').replace(/[^a-zA-Z0-9_-]/g, '_');
+  return finalizePdf(doc, `SPK_Progres_Part_MO_${cleanMo}_Unit_${cleanUnit}_PT_BKWA.pdf`, `SPK Progres Perbaikan MO ${moRef}`);
+}
+
+// ============================================================================
+// 5. MODUL 5: Setting Fleet & Lembar Checker Ritase
+// ============================================================================
+export function generateSettingFleetPDF({
+  mode,
+  filterDate,
+  filterShift,
+  filterLokasi,
+  fleetList,
+  ritaseMetrics,
+  validatorChecker,
+  validatorKTT,
+}: {
+  mode: 'FLEET' | 'CHECKER';
+  filterDate: string;
+  filterShift: string;
+  filterLokasi?: string;
+  fleetList: FleetSettingRecord[];
+  ritaseMetrics: {
+    totalBatuBaik: number;
+    totalBatuPecelan: number;
+    totalImbalPlant: number;
+    totalImbalTanah: number;
+    totalLokasian: number;
+    totalRitase: number;
+  };
+  validatorChecker: string;
+  validatorKTT: string;
+}): GeneratedPDFResult {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const nowStr = new Date().toLocaleString('id-ID', { hour12: false });
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14);
+  doc.setTextColor(...DARK_SLATE);
+  doc.text('PT BATU KALI WELANG AMPUH (ETIKA)', 14, 14);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(...MUTED_GRAY);
+  doc.text('DIVISI OPERATION • QUARRY & MINING PURWOSARI', 14, 19);
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10.5);
+  doc.setTextColor(...PRIMARY_AMBER);
+  doc.text(
+    mode === 'CHECKER'
+      ? 'LAPORAN HASIL KEGIATAN & RITASE CHECKER TAMBANG'
+      : 'LAPORAN SETTING FLEET & HASIL KEGIATAN TAMBANG',
+    14,
+    25
+  );
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(...DARK_SLATE);
+  doc.text(`Tanggal: ${filterDate}   |   Shift: ${filterShift}`, 283, 15, { align: 'right' });
+  if (mode === 'CHECKER' && filterLokasi) {
+    doc.text(`Pos Lokasi: ${filterLokasi === 'ALL' ? 'Seluruh Pos Tambang' : filterLokasi}`, 283, 20, { align: 'right' });
+  }
+  doc.setTextColor(...MUTED_GRAY);
+  doc.text(`Waktu Cetak: ${nowStr}`, 283, 25, { align: 'right' });
+
+  doc.setDrawColor(30, 41, 59);
+  doc.setLineWidth(0.6);
+  doc.line(14, 28, 283, 28);
+
+  const rows = fleetList.map((f, i) => [
+    String(i + 1),
+    f.noUnit,
+    f.namaAlat || f.jenisAlat || '-',
+    f.namaOperator,
+    f.lokasiKerja,
+    String(f.ritaseBatuBaik || 0),
+    String(f.ritaseBatuPecelan || 0),
+    String(f.ritaseImbalPlant || 0),
+    String(f.ritaseImbalTanah || 0),
+    String(f.ritaseLokasian || 0),
+    String(f.totalRitase || 0),
+    f.catatanChecker || f.catatan || '-',
+  ]);
+
+  autoTable(doc, {
+    startY: 32,
+    head: [[
+      'No',
+      'No Unit (CN_NEW)',
+      'Nama Unit',
+      'Operator/Sopir',
+      'Lokasi Kerja',
+      'Batu Baik',
+      'Pecelan',
+      'Imbal Plant',
+      'Imbal Tanah',
+      'Lokasian',
+      'Total Rit',
+      'Catatan',
+    ]],
+    body: rows,
+    foot: [[
+      { content: mode === 'CHECKER' ? 'TOTAL HASIL PEKERJAAN:' : 'TOTAL HASIL RITASE:', colSpan: 5, styles: { halign: 'right' } },
+      String(ritaseMetrics.totalBatuBaik),
+      String(ritaseMetrics.totalBatuPecelan),
+      String(ritaseMetrics.totalImbalPlant),
+      String(ritaseMetrics.totalImbalTanah),
+      String(ritaseMetrics.totalLokasian),
+      `${ritaseMetrics.totalRitase} Rit`,
+      `(${fleetList.length} ${mode === 'CHECKER' ? 'Armada' : 'Unit'})`,
+    ]],
+    theme: 'grid',
+    headStyles: { fillColor: DARK_SLATE, textColor: [255, 255, 255], fontSize: 7.2, halign: 'center' },
+    bodyStyles: { fontSize: 7.2, textColor: DARK_SLATE, cellPadding: 1.7 },
+    footStyles: { fillColor: [241, 245, 249], textColor: DARK_SLATE, fontStyle: 'bold', fontSize: 7.5 },
+    columnStyles: {
+      0: { halign: 'center', cellWidth: 9 },
+      1: { fontStyle: 'bold', cellWidth: 24 },
+      5: { halign: 'right', cellWidth: 16 },
+      6: { halign: 'right', cellWidth: 15 },
+      7: { halign: 'right', cellWidth: 18 },
+      8: { halign: 'right', cellWidth: 18 },
+      9: { halign: 'right', cellWidth: 16 },
+      10: { halign: 'right', fontStyle: 'bold', cellWidth: 18 },
+    },
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+    margin: { left: 14, right: 14 },
+  });
+
+  let finalY = (doc as any).lastAutoTable?.finalY || 140;
+  if (finalY > 158) {
+    doc.addPage();
+    finalY = 24;
+  } else {
+    finalY += 12;
+  }
+
+  // 2-party manual validator signatures
+  const leftCenter = 75;
+  const rightCenter = 222;
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(...DARK_SLATE);
+  doc.text('Petugas Checker Tambang:', leftCenter, finalY, { align: 'center' });
+  doc.text('Mengetahui & Menyetujui:', rightCenter, finalY, { align: 'center' });
+
+  doc.setDrawColor(100, 116, 139);
+  doc.line(leftCenter - 30, finalY + 18, leftCenter + 30, finalY + 18);
+  doc.line(rightCenter - 30, finalY + 18, rightCenter + 30, finalY + 18);
+
+  doc.setFont('helvetica', 'bold');
+  doc.text((validatorChecker.trim() || '....................................').toUpperCase(), leftCenter, finalY + 23, { align: 'center' });
+  doc.text((validatorKTT.trim() || '....................................').toUpperCase(), rightCenter, finalY + 23, { align: 'center' });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.setTextColor(...MUTED_GRAY);
+  doc.text('Checker Lapangan / Tallyman', leftCenter, finalY + 27, { align: 'center' });
+  doc.text('Kepala Tehnik Tambang (KTT)', rightCenter, finalY + 27, { align: 'center' });
+
+  const cleanDate = (filterDate || new Date().toISOString().split('T')[0]).replace(/[^a-zA-Z0-9_-]/g, '_');
+  const filename =
+    mode === 'CHECKER'
+      ? `Laporan_Ritase_Checker_PT_BKWA_${cleanDate}.pdf`
+      : `Laporan_Setting_Fleet_PT_BKWA_${cleanDate}.pdf`;
+
+  return finalizePdf(doc, filename, mode === 'CHECKER' ? 'Laporan Hasil Ritase Checker Tambang' : 'Laporan Setting Fleet Operasional');
+}
+
+// ============================================================================
+// 6. MODUL 5: Form P2H Record (P2HView)
+// ============================================================================
+export function generateP2HRecordPDF(record: P2HRecord): GeneratedPDFResult {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const waItems = (record.items || []).filter((i) => i.category === 'WALKAROUND');
+  const kbItems = (record.items || []).filter((i) => i.category === 'KABIN_OPERASIONAL');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(14);
+  doc.setTextColor(...PRIMARY_AMBER);
+  doc.text('PT BATU KALI WELANG AMPUH (ETIKA)', 105, 14, { align: 'center' });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(...MUTED_GRAY);
+  doc.text('DIVISI MAINTENANCE, QUARRY & ALAT BERAT', 105, 19, { align: 'center' });
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(11);
+  doc.setTextColor(...DARK_SLATE);
+  doc.text('LEMBAR PEMERIKSAAN HARIAN (P2H) UNIT', 105, 25, { align: 'center' });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.text(`No. Dokumen: ${record.noP2H}   |   Tanggal: ${record.tanggal} ${record.jam} WIB`, 105, 30, { align: 'center' });
+
+  doc.setDrawColor(30, 41, 59);
+  doc.setLineWidth(0.5);
+  doc.line(14, 33, 196, 33);
+
+  autoTable(doc, {
+    startY: 36,
+    theme: 'plain',
+    styles: { fontSize: 8.5, cellPadding: 1.4, textColor: DARK_SLATE },
+    columnStyles: {
+      0: { fontStyle: 'bold', cellWidth: 34, textColor: MUTED_GRAY },
+      1: { cellWidth: 57 },
+      2: { fontStyle: 'bold', cellWidth: 32, textColor: MUTED_GRAY },
+      3: { cellWidth: 59 },
+    },
+    body: [
+      ['Nama Operator', `${record.operatorName} (${record.operatorJabatan || 'Operator'})`, 'Jenis Unit', record.jenisAlat || '-'],
+      ['No Unit (CN_NEW)', record.noUnit || '-', 'Nama Alat', record.namaAlat || '-'],
+      ['Brand & Model', `${record.brandMerk || '-'} / ${record.modelUnit || '-'}`, 'HM / KM', String(record.hmKm ?? '-')],
+    ],
+    margin: { left: 14, right: 14 },
+  });
+
+  const formatStatus = (status: string) =>
+    status === 'OK' ? 'OK' : status === 'RUSAK_ABNORMAL' ? 'RUSAK / ABNORMAL' : 'TIDAK ADA';
+
+  let curY = ((doc as any).lastAutoTable?.finalY || 56) + 4;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.setTextColor(...DARK_SLATE);
+  doc.text('I. WALKAROUND CHECK (SEKELILING UNIT)', 14, curY);
+
+  autoTable(doc, {
+    startY: curY + 2,
+    head: [['No', 'Item Pemeriksaan', 'Hasil Cek', 'Catatan Kerusakan / Abnormalitas']],
+    body: waItems.map((it, idx) => [
+      String(idx + 1),
+      `${it.title}\n${it.description}`,
+      formatStatus(it.status),
+      it.catatanKerusakan || '-',
+    ]),
+    theme: 'grid',
+    headStyles: { fillColor: DARK_SLATE, textColor: [255, 255, 255], fontSize: 8, halign: 'center' },
+    bodyStyles: { fontSize: 7.5, textColor: DARK_SLATE, cellPadding: 1.8 },
+    columnStyles: {
+      0: { halign: 'center', cellWidth: 10 },
+      1: { cellWidth: 74 },
+      2: { halign: 'center', fontStyle: 'bold', cellWidth: 32 },
+      3: { cellWidth: 'auto' },
+    },
+    margin: { left: 14, right: 14 },
+  });
+
+  curY = ((doc as any).lastAutoTable?.finalY || 120) + 5;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.setTextColor(...DARK_SLATE);
+  doc.text('II. PEMERIKSAAN KABIN & OPERASIONAL', 14, curY);
+
+  autoTable(doc, {
+    startY: curY + 2,
+    head: [['No', 'Item Pemeriksaan', 'Hasil Cek', 'Catatan Kerusakan / Abnormalitas']],
+    body: kbItems.map((it, idx) => [
+      String(idx + 1),
+      `${it.title}\n${it.description}`,
+      formatStatus(it.status),
+      it.catatanKerusakan || '-',
+    ]),
+    theme: 'grid',
+    headStyles: { fillColor: DARK_SLATE, textColor: [255, 255, 255], fontSize: 8, halign: 'center' },
+    bodyStyles: { fontSize: 7.5, textColor: DARK_SLATE, cellPadding: 1.8 },
+    columnStyles: {
+      0: { halign: 'center', cellWidth: 10 },
+      1: { cellWidth: 74 },
+      2: { halign: 'center', fontStyle: 'bold', cellWidth: 32 },
+      3: { cellWidth: 'auto' },
+    },
+    margin: { left: 14, right: 14 },
+  });
+
+  let finalY = ((doc as any).lastAutoTable?.finalY || 190) + 5;
+  if (finalY > 235) {
+    doc.addPage();
+    finalY = 20;
+  }
+
+  doc.setFillColor(
+    record.statusKelayakan === 'LAYAK_OPERASI' ? 236 : 254,
+    record.statusKelayakan === 'LAYAK_OPERASI' ? 253 : 242,
+    record.statusKelayakan === 'LAYAK_OPERASI' ? 245 : 242
+  );
+  doc.setDrawColor(148, 163, 184);
+  doc.roundedRect(14, finalY, 182, record.catatanUmum ? 20 : 14, 1.5, 1.5, 'FD');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(
+    record.statusKelayakan === 'LAYAK_OPERASI' ? 4 : 185,
+    record.statusKelayakan === 'LAYAK_OPERASI' ? 120 : 28,
+    record.statusKelayakan === 'LAYAK_OPERASI' ? 87 : 28
+  );
+  doc.text(
+    `STATUS KELAYAKAN AKHIR: ${
+      record.statusKelayakan === 'LAYAK_OPERASI'
+        ? 'LAYAK OPERASI (SAFE TO OPERATE)'
+        : 'TIDAK LAYAK / PERLU PERBAIKAN (UNSAFE)'
+    }`,
+    18,
+    finalY + 5.5
+  );
+  doc.setFont('helvetica', 'italic');
+  doc.setFontSize(7.5);
+  doc.setTextColor(...DARK_SLATE);
+  doc.text('Konfirmasi Digital: "Pengecekan telah dilakukan dengan jujur sesuai kondisi aktual unit di lapangan."', 18, finalY + 10.5);
+  if (record.catatanUmum) {
+    doc.setFont('helvetica', 'normal');
+    doc.text(`Catatan Umum: ${record.catatanUmum}`, 18, finalY + 15.5);
+  }
+
+  const sigY = finalY + (record.catatanUmum ? 28 : 22);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(...DARK_SLATE);
+  doc.text('Operator Lapangan', 52, sigY, { align: 'center' });
+  doc.text('Pengawas / Foreman Maintenance', 158, sigY, { align: 'center' });
+  doc.line(24, sigY + 16, 80, sigY + 16);
+  doc.line(130, sigY + 16, 186, sigY + 16);
+  doc.setFont('helvetica', 'bold');
+  doc.text(`(${record.operatorSignatureName || record.operatorName})`, 52, sigY + 21, { align: 'center' });
+  doc.text('( ..................................... )', 158, sigY + 21, { align: 'center' });
+
+  const cleanNo = (record.noP2H || 'P2H').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const cleanUnit = (record.noUnit || 'UNIT').replace(/[^a-zA-Z0-9_-]/g, '_');
+  return finalizePdf(doc, `Form_P2H_${cleanNo}_${cleanUnit}.pdf`, `Lembar Pemeriksaan Harian P2H ${record.noP2H}`);
+}
+
+// ============================================================================
+// 7. MODUL 6: Monitoring Supply Part & Jasa Per Unit
+// ============================================================================
+export interface SupplyPrintGroup {
+  groupKey: string;
+  refNumber: string;
+  noUnit: string;
+  namaAlat: string;
+  items: PartSupplyItemTracking[];
+  completedCount: number;
+  overallStatus: SupplyFulfillmentStatus;
+}
+
+export function generateMonitoringSupplyPDF({
+  groupedUnits,
+}: {
+  groupedUnits: SupplyPrintGroup[];
+}): GeneratedPDFResult {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const dateStr = new Date().toISOString().split('T')[0];
+  const todayText = new Date().toLocaleDateString('id-ID', {
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  });
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(15);
+  doc.setTextColor(...PRIMARY_AMBER);
+  doc.text('PT. BATU KALI WELANG AMPUH (ETIKA09)', 148.5, 13, { align: 'center' });
+
+  doc.setFontSize(10.5);
+  doc.setTextColor(...DARK_SLATE);
+  doc.text('LAPORAN MONITORING SUPPLY & OUTSTANDING PART / JASA PER UNIT', 148.5, 19, { align: 'center' });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(...MUTED_GRAY);
+  doc.text(`Total Kelompok Unit / SPB: ${groupedUnits.length}   •   Dicetak: ${todayText}`, 148.5, 24, { align: 'center' });
+  doc.setDrawColor(30, 41, 59);
+  doc.line(14, 26.5, 283, 26.5);
+
+  const bodyRows: any[] = [];
+  groupedUnits.forEach((group) => {
+    bodyRows.push([
+      {
+        content: `UNIT: ${group.noUnit} (${group.namaAlat}) — REFF: ${group.refNumber}   |   ${group.completedCount}/${group.items.length} TERPENUHI (${group.overallStatus})`,
+        colSpan: 10,
+        styles: { fillColor: [241, 245, 249], fontStyle: 'bold', textColor: DARK_SLATE, fontSize: 7.5 },
+      },
+    ]);
+    group.items.forEach((it, idx) => {
+      bodyRows.push([
+        String(idx + 1),
+        it.jenis || 'Part',
+        it.namaPart,
+        it.partNumber || '-',
+        `${it.qtyDiminta} ${it.satuan}`,
+        `${it.qtyDiterima || 0} ${it.satuan}`,
+        it.tanggalRequest || '-',
+        it.tanggalSupply || '-',
+        it.noSuratJalanMalang || '-',
+        it.status === 'TERPENUHI' ? 'TERPENUHI' : it.status === 'PARSIAL' ? 'PARSIAL' : 'OUTSTANDING',
+      ]);
+    });
+  });
+
+  if (bodyRows.length === 0) {
+    bodyRows.push([
+      { content: 'Tidak ada data monitoring supply yang sesuai dengan filter.', colSpan: 10, styles: { halign: 'center' } },
+    ]);
+  }
+
+  autoTable(doc, {
+    startY: 30,
+    head: [['No', 'Jenis', 'Nama Part / Jasa', 'Part Number', 'Diminta', 'Supply', 'Tgl Req', 'Tgl Datang', 'No SJ', 'Status']],
+    body: bodyRows,
+    theme: 'grid',
+    headStyles: { fillColor: DARK_SLATE, textColor: [255, 255, 255], fontSize: 7.2, halign: 'center' },
+    bodyStyles: { fontSize: 7, textColor: DARK_SLATE, cellPadding: 1.5 },
+    columnStyles: {
+      0: { halign: 'center', cellWidth: 9 },
+      1: { halign: 'center', fontStyle: 'bold', cellWidth: 15 },
+      3: { cellWidth: 28 },
+      4: { halign: 'right', cellWidth: 18 },
+      5: { halign: 'right', fontStyle: 'bold', cellWidth: 18 },
+      6: { halign: 'center', cellWidth: 22 },
+      7: { halign: 'center', cellWidth: 22 },
+      8: { cellWidth: 28 },
+      9: { halign: 'center', fontStyle: 'bold', cellWidth: 24 },
+    },
+    margin: { left: 14, right: 14 },
+  });
+
+  return finalizePdf(doc, `Monitoring_Supply_Part_PT_BKWA_${dateStr}.pdf`, 'Monitoring Supply Part & Jasa Per Unit');
+}
+
+// ============================================================================
+// 8. MODUL 6: SPB Non-Unit (NonUnitRequestModal)
+// ============================================================================
+export function generateNonUnitSpbPDF({
+  pr,
+  currentUser,
+}: {
+  pr: NonUnitPurchaseRequest;
+  currentUser: UserAccount;
+}): GeneratedPDFResult {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const nowStr = new Date().toLocaleString('id-ID', { hour12: false });
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.setTextColor(...MUTED_GRAY);
+  doc.text('DIVISI MAINTENANCE & LOGISTIK WORKSHOP • QUARRY PURWOSARI', 14, 13);
+  doc.setTextColor(190, 18, 60);
+  doc.text(`SPB NON-UNIT • ${pr.urgensi}`, 196, 13, { align: 'right' });
+
+  doc.setFontSize(15);
+  doc.setTextColor(...PRIMARY_AMBER);
+  doc.text('PT BATU KALI WELANG AMPUH (ETIKA09)', 105, 20, { align: 'center' });
+
+  doc.setFontSize(11);
+  doc.setTextColor(...DARK_SLATE);
+  doc.text(`SURAT PERMINTAAN BARANG NON-UNIT — ${pr.noPermintaan}`, 105, 26, { align: 'center' });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(...MUTED_GRAY);
+  doc.text(`Tanggal: ${pr.tanggal} ${pr.jam || ''}  |  Status Supply: ${pr.statusSupply}  |  Dicetak: ${nowStr}`, 105, 31, {
+    align: 'center',
+  });
+  doc.setDrawColor(203, 213, 225);
+  doc.line(14, 34, 196, 34);
+
+  autoTable(doc, {
+    startY: 38,
+    theme: 'plain',
+    styles: { fontSize: 8.5, cellPadding: 1.5, textColor: DARK_SLATE },
+    columnStyles: {
+      0: { fontStyle: 'bold', cellWidth: 36, textColor: MUTED_GRAY },
+      1: { cellWidth: 55 },
+      2: { fontStyle: 'bold', cellWidth: 36, textColor: MUTED_GRAY },
+      3: { cellWidth: 55 },
+    },
+    body: [
+      ['No. Form SPB', pr.noPermintaan, 'Kategori Kebutuhan', pr.kategori.replace(/_/g, ' ')],
+      ['Pemohon', `${pr.pemohon} (${pr.jabatanPemohon || '-'})`, 'Urgensi', pr.urgensi],
+      ['Alasan / Keperluan', pr.alasanPermintaan || '-', 'Dicetak Oleh', currentUser.fullName || currentUser.username],
+    ],
+    margin: { left: 14, right: 14 },
+  });
+
+  const startTableY = ((doc as any).lastAutoTable?.finalY || 62) + 4;
+  autoTable(doc, {
+    startY: startTableY,
+    head: [['No', 'Nama Barang / Tools', 'Spesifikasi / Ukuran', 'Qty', 'Satuan', 'Keterangan']],
+    body: pr.items.map((it, idx) => [
+      String(it.no || idx + 1),
+      it.namaBarang || '-',
+      it.spesifikasi || '-',
+      String(it.qtyDiminta || 0),
+      it.satuan || 'Pcs',
+      it.keterangan || '-',
+    ]),
+    theme: 'grid',
+    headStyles: { fillColor: DARK_SLATE, textColor: [255, 255, 255], fontSize: 8, halign: 'center' },
+    bodyStyles: { fontSize: 8, textColor: DARK_SLATE, cellPadding: 2 },
+    columnStyles: {
+      0: { halign: 'center', cellWidth: 10 },
+      1: { fontStyle: 'bold', cellWidth: 52 },
+      3: { halign: 'center', fontStyle: 'bold', cellWidth: 16 },
+      4: { halign: 'center', cellWidth: 18 },
+    },
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+    margin: { left: 14, right: 14 },
+  });
+
+  let finalY = (doc as any).lastAutoTable?.finalY || 140;
+  if (finalY > 235) {
+    doc.addPage();
+    finalY = 24;
+  } else {
+    finalY += 12;
+  }
+
+  drawThreeSignatories(doc, finalY, [
+    { title: 'Dibuat Oleh:', name: pr.dibuatOleh || pr.pemohon, role: 'Administrasi Modul 2' },
+    { title: 'Diperiksa Oleh:', name: pr.diperiksaOleh || 'Administrasi Workshop', role: 'Administrasi Modul 2' },
+    { title: 'Disetujui Oleh:', name: pr.disetujuiOleh || 'Dodik Mariyadi', role: 'Kabag Workshop' },
+  ]);
+
+  const cleanNo = (pr.noPermintaan || 'SPB_NU').replace(/[^a-zA-Z0-9_-]/g, '_');
+  return finalizePdf(doc, `${cleanNo}_${pr.tanggal || new Date().toISOString().split('T')[0]}.pdf`, `SPB Non-Unit ${pr.noPermintaan}`);
+}
+
+// ============================================================================
+// 9. MODUL 7: Dashboard Monitoring Keausan Tyre
+// ============================================================================
+export function generateTyreDashboardPDF({
+  items,
+  unitNamesByCn,
+  stats,
+  filterInfo,
+  currentUser,
+}: {
+  items: Array<{
+    kodeTyre: string;
+    currentUnit?: string;
+    currentPosisi?: string;
+    merkTyre: string;
+    ukuranTyre: string;
+    initialDepth: number;
+    currentDepth: number;
+    remainingPercent: number;
+    wearPercent: number;
+    urgencyLabel: string;
+    lastInstallDate?: string;
+  }>;
+  unitNamesByCn: Record<string, string>;
+  stats: {
+    criticalCount: number;
+    warningCount: number;
+    safeCount: number;
+    availableStockCount: number;
+  };
+  filterInfo: string;
+  currentUser: UserAccount;
+}): GeneratedPDFResult {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const nowStr = new Date().toLocaleString('id-ID', { hour12: false });
+  const dateStr = new Date().toISOString().split('T')[0];
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.setTextColor(...MUTED_GRAY);
+  doc.text('DIVISI TYRE MANAGEMENT & WORKSHOP • QUARRY PURWOSARI', 14, 11);
+  doc.setTextColor(190, 18, 60);
+  doc.text('RADAR MONITORING KEAUSAN TYRE', 283, 11, { align: 'right' });
+
+  doc.setFontSize(15);
+  doc.setTextColor(...PRIMARY_AMBER);
+  doc.text('PT BATU KALI WELANG AMPUH (ETIKA09)', 148.5, 17, { align: 'center' });
+
+  doc.setFontSize(11);
+  doc.setTextColor(...DARK_SLATE);
+  doc.text('LAPORAN DASHBOARD MONITORING & PREDIKSI PENGGANTIAN TYRE ARMADA', 148.5, 22.5, { align: 'center' });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.8);
+  doc.setTextColor(...MUTED_GRAY);
+  doc.text(
+    `Filter: ${filterInfo}   |   Total Tampil: ${items.length} Ban   |   Dicetak: ${nowStr}   |   Oleh: ${currentUser.fullName || currentUser.username}`,
+    148.5,
+    27.5,
+    { align: 'center' }
+  );
+  doc.setDrawColor(203, 213, 225);
+  doc.line(14, 30, 283, 30);
+
+  const cards = [
+    { label: 'SEGERA GANTI (<= 25%)', val: `${stats.criticalCount} Ban` },
+    { label: 'SIAPKAN PENGGANTI (26-40%)', val: `${stats.warningCount} Ban` },
+    { label: 'KONDISI AMAN (> 40%)', val: `${stats.safeCount} Ban` },
+    { label: 'STOK GUDANG (AVAILABLE)', val: `${stats.availableStockCount} Ban` },
+  ];
+  cards.forEach((c, idx) => {
+    const x = 14 + idx * 68;
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(203, 213, 225);
+    doc.roundedRect(x, 32.5, 64, 10.5, 1.5, 1.5, 'FD');
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.5);
+    doc.setTextColor(...MUTED_GRAY);
+    doc.text(c.label, x + 32, 36.5, { align: 'center' });
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.setTextColor(...DARK_SLATE);
+    doc.text(c.val, x + 32, 41.2, { align: 'center' });
+  });
+
+  autoTable(doc, {
+    startY: 46,
+    head: [[
+      'No',
+      'Kode Tyre',
+      'Unit (CN New)',
+      'Nama Alat',
+      'Posisi',
+      'Merk Tyre',
+      'Ukuran',
+      'Awal (mm)',
+      'Sisa (mm)',
+      'Sisa (%)',
+      'Aus (%)',
+      'Status Urgensi',
+      'Tgl Pasang',
+    ]],
+    body: items.map((t, idx) => [
+      String(idx + 1),
+      t.kodeTyre,
+      t.currentUnit || '-',
+      (t.currentUnit && unitNamesByCn[t.currentUnit]) || '-',
+      t.currentPosisi || '-',
+      t.merkTyre,
+      t.ukuranTyre,
+      `${t.initialDepth} mm`,
+      `${t.currentDepth} mm`,
+      `${t.remainingPercent}%`,
+      `${t.wearPercent}%`,
+      t.urgencyLabel,
+      t.lastInstallDate || '-',
+    ]),
+    theme: 'grid',
+    headStyles: { fillColor: DARK_SLATE, textColor: [255, 255, 255], fontSize: 7, halign: 'center' },
+    bodyStyles: { fontSize: 7, textColor: DARK_SLATE, cellPadding: 1.5 },
+    columnStyles: {
+      0: { halign: 'center', cellWidth: 8 },
+      1: { fontStyle: 'bold', textColor: PRIMARY_AMBER, cellWidth: 24 },
+      2: { fontStyle: 'bold', cellWidth: 20 },
+      4: { halign: 'center', cellWidth: 16 },
+      7: { halign: 'right', cellWidth: 17 },
+      8: { halign: 'right', cellWidth: 17 },
+      9: { halign: 'center', fontStyle: 'bold', cellWidth: 16 },
+      10: { halign: 'center', cellWidth: 15 },
+      11: { halign: 'center', fontStyle: 'bold', cellWidth: 32 },
+      12: { halign: 'center', cellWidth: 21 },
+    },
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+    margin: { left: 14, right: 14 },
+  });
+
+  let finalY = (doc as any).lastAutoTable?.finalY || 140;
+  if (finalY > 158) {
+    doc.addPage();
+    finalY = 22;
+  } else {
+    finalY += 10;
+  }
+
+  drawThreeSignatories(doc, finalY, [
+    {
+      title: 'Dibuat Oleh:',
+      name: currentUser.fullName || currentUser.username,
+      role: 'Tyreman / Administrasi',
+    },
+    {
+      title: 'Diperiksa Oleh:',
+      name: 'Supervisor Maintenance',
+      role: 'Pengawas Tyre & Unit',
+    },
+    {
+      title: 'Disetujui Oleh:',
+      name: 'Dodik Mariyadi',
+      role: 'Kabag Workshop PT BKWA',
+    },
+  ]);
+
+  return finalizePdf(doc, `Monitoring_Tyre_PT_BKWA_${dateStr}.pdf`, 'Dashboard Monitoring Keausan Tyre');
+}

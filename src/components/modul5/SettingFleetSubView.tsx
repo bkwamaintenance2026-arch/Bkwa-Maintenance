@@ -52,9 +52,14 @@ import {
   FileText,
   Mountain,
   BarChart3,
-  CheckSquare
+  CheckSquare,
+  FileImage,
+  FileDown,
+  Loader2
 } from 'lucide-react';
 import { TimeInput24Hour } from '../common/TimeInput24Hour';
+import { generateSettingFleetPDF } from '../../utils/modulePdfGenerators';
+import { exportGeneratedPdfToJpg, downloadGeneratedPdf } from '../../utils/pdfToJpg';
 
 interface SettingFleetSubViewProps {
   units: AssetUnit[];
@@ -111,6 +116,8 @@ export const SettingFleetSubView: React.FC<SettingFleetSubViewProps> = ({
   // Modal Print Preview
   const [showPrintModal, setShowPrintModal] = useState<boolean>(false);
   const [showCheckerPrintModal, setShowCheckerPrintModal] = useState<boolean>(false);
+  const [isExportingFleetJpg, setIsExportingFleetJpg] = useState<boolean>(false);
+  const [isExportingCheckerJpg, setIsExportingCheckerJpg] = useState<boolean>(false);
 
   // Validasi Laporan Manual (diketik sendiri oleh Checker: Nama Checker & Nama Kepala Tehnik Tambang)
   const [validatorChecker, setValidatorChecker] = useState<string>(
@@ -3318,7 +3325,7 @@ export const SettingFleetSubView: React.FC<SettingFleetSubViewProps> = ({
               </div>
             </div>
 
-            <div className="flex justify-end gap-2.5 p-4 border-t border-stone-800 bg-stone-950 no-print">
+            <div className="flex flex-wrap justify-end gap-2.5 p-4 border-t border-stone-800 bg-stone-950 no-print">
               <button
                 type="button"
                 onClick={() => setShowPrintModal(false)}
@@ -3327,14 +3334,65 @@ export const SettingFleetSubView: React.FC<SettingFleetSubViewProps> = ({
                 Tutup
               </button>
               {canPrintPreview && (
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="flex items-center gap-1.5 px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-stone-100 font-bold text-xs shadow-lg shadow-blue-600/20 transition active:scale-95"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  <span>Cetak Lembar Dokumen</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    disabled={isExportingFleetJpg}
+                    onClick={async () => {
+                      if (isExportingFleetJpg) return;
+                      setIsExportingFleetJpg(true);
+                      try {
+                        const result = generateSettingFleetPDF({
+                          mode: 'FLEET',
+                          filterDate: filterDate || todayStr,
+                          filterShift,
+                          fleetList: filteredFleetList,
+                          ritaseMetrics,
+                          validatorChecker,
+                          validatorKTT,
+                        });
+                        await exportGeneratedPdfToJpg(result);
+                      } finally {
+                        setIsExportingFleetJpg(false);
+                      }
+                    }}
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-lg transition active:scale-95 whitespace-nowrap disabled:opacity-60"
+                  >
+                    {isExportingFleetJpg ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <FileImage className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>{isExportingFleetJpg ? 'Menyimpan...' : 'Simpan JPG (.jpg)'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const result = generateSettingFleetPDF({
+                        mode: 'FLEET',
+                        filterDate: filterDate || todayStr,
+                        filterShift,
+                        fleetList: filteredFleetList,
+                        ritaseMetrics,
+                        validatorChecker,
+                        validatorKTT,
+                      });
+                      downloadGeneratedPdf(result);
+                    }}
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs shadow-lg transition active:scale-95 whitespace-nowrap"
+                  >
+                    <FileDown className="w-3.5 h-3.5 shrink-0" />
+                    <span>Download PDF (.pdf)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="flex items-center gap-1.5 px-5 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-stone-100 font-bold text-xs shadow-lg shadow-blue-600/20 transition active:scale-95 whitespace-nowrap"
+                  >
+                    <Printer className="w-3.5 h-3.5 shrink-0" />
+                    <span>Cetak Lembar Dokumen</span>
+                  </button>
+                </>
               )}
             </div>
           </div>
@@ -3707,7 +3765,7 @@ export const SettingFleetSubView: React.FC<SettingFleetSubViewProps> = ({
               </div>
             </div>
 
-            <div className="flex justify-end gap-2.5 p-4 border-t border-stone-800 bg-stone-950 no-print">
+            <div className="flex flex-wrap justify-end gap-2.5 p-4 border-t border-stone-800 bg-stone-950 no-print">
               <button
                 type="button"
                 onClick={() => setShowCheckerPrintModal(false)}
@@ -3716,14 +3774,67 @@ export const SettingFleetSubView: React.FC<SettingFleetSubViewProps> = ({
                 Tutup
               </button>
               {canPrintPreview && (
-                <button
-                  type="button"
-                  onClick={() => window.print()}
-                  className="flex items-center gap-1.5 px-5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-stone-100 font-bold text-xs shadow-lg shadow-teal-600/20 transition active:scale-95"
-                >
-                  <Printer className="w-3.5 h-3.5" />
-                  <span>Cetak Lembar Dokumen</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    disabled={isExportingCheckerJpg}
+                    onClick={async () => {
+                      if (isExportingCheckerJpg) return;
+                      setIsExportingCheckerJpg(true);
+                      try {
+                        const result = generateSettingFleetPDF({
+                          mode: 'CHECKER',
+                          filterDate: filterDate || todayStr,
+                          filterShift,
+                          filterLokasi,
+                          fleetList: filteredFleetList,
+                          ritaseMetrics,
+                          validatorChecker,
+                          validatorKTT,
+                        });
+                        await exportGeneratedPdfToJpg(result);
+                      } finally {
+                        setIsExportingCheckerJpg(false);
+                      }
+                    }}
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow-lg transition active:scale-95 whitespace-nowrap disabled:opacity-60"
+                  >
+                    {isExportingCheckerJpg ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <FileImage className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>{isExportingCheckerJpg ? 'Menyimpan...' : 'Simpan JPG (.jpg)'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const result = generateSettingFleetPDF({
+                        mode: 'CHECKER',
+                        filterDate: filterDate || todayStr,
+                        filterShift,
+                        filterLokasi,
+                        fleetList: filteredFleetList,
+                        ritaseMetrics,
+                        validatorChecker,
+                        validatorKTT,
+                      });
+                      downloadGeneratedPdf(result);
+                    }}
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-bold text-xs shadow-lg transition active:scale-95 whitespace-nowrap"
+                  >
+                    <FileDown className="w-3.5 h-3.5 shrink-0" />
+                    <span>Download PDF (.pdf)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => window.print()}
+                    className="flex items-center gap-1.5 px-5 py-2 rounded-xl bg-teal-600 hover:bg-teal-500 text-stone-100 font-bold text-xs shadow-lg shadow-teal-600/20 transition active:scale-95 whitespace-nowrap"
+                  >
+                    <Printer className="w-3.5 h-3.5 shrink-0" />
+                    <span>Cetak Lembar Dokumen</span>
+                  </button>
+                </>
               )}
             </div>
           </div>

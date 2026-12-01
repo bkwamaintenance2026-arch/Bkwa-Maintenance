@@ -179,3 +179,45 @@ export async function exportPdfBlobUrlToMergedJpg(
     await loadingTask.destroy();
   }
 }
+
+export interface GeneratedPdfLike {
+  blobUrl: string;
+  filename: string;
+  download?: () => void;
+}
+
+/**
+ * Helper 1-klik dari hasil generator jsPDF ({ blobUrl, filename }) langsung ke file JPG gabungan,
+ * sekaligus membersihkan Blob URL sementara setelah konversi selesai.
+ */
+export async function exportGeneratedPdfToJpg(
+  generated: GeneratedPdfLike
+): Promise<{ filename: string; pageCount: number }> {
+  try {
+    return await exportPdfBlobUrlToMergedJpg(generated.blobUrl, generated.filename);
+  } finally {
+    if (generated.blobUrl && generated.blobUrl.startsWith('blob:')) {
+      setTimeout(() => URL.revokeObjectURL(generated.blobUrl), 2500);
+    }
+  }
+}
+
+/**
+ * Helper mengunduh PDF dari hasil generator jsPDF dan membersihkan Blob URL sementara.
+ */
+export function downloadGeneratedPdf(generated: GeneratedPdfLike): void {
+  if (typeof generated.download === 'function') {
+    generated.download();
+  } else if (generated.blobUrl) {
+    const link = document.createElement('a');
+    link.href = generated.blobUrl;
+    link.download = generated.filename || 'Dokumen_Laporan_Resmi.pdf';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  }
+  if (generated.blobUrl && generated.blobUrl.startsWith('blob:')) {
+    setTimeout(() => URL.revokeObjectURL(generated.blobUrl), 2500);
+  }
+}
+

@@ -379,11 +379,11 @@ export const OilDistributionSubView: React.FC<OilDistributionSubViewProps> = ({
       const q = searchTerm.toLowerCase().trim();
       const matchSearch =
         !q ||
-        item.noUnit.toLowerCase().includes(q) ||
+        (item.noUnit || '').toLowerCase().includes(q) ||
         (item.namaUnit || '').toLowerCase().includes(q) ||
-        item.jenisOli.toLowerCase().includes(q) ||
-        item.rincianKerusakan.toLowerCase().includes(q) ||
-        item.picMekanik.toLowerCase().includes(q) ||
+        (item.jenisOli || '').toLowerCase().includes(q) ||
+        (item.rincianKerusakan || '').toLowerCase().includes(q) ||
+        (item.picMekanik || '').toLowerCase().includes(q) ||
         (item.noBon || '').toLowerCase().includes(q);
 
       const matchUnit = filterUnit === 'ALL' || (item.noUnit || '').trim().toUpperCase() === filterUnit.trim().toUpperCase();
@@ -674,10 +674,10 @@ export const OilDistributionSubView: React.FC<OilDistributionSubViewProps> = ({
       <FogValidationBar
         manpowerList={manpowerList}
         signatories={signatories}
-        resolved={resolvedSig}
+        administrasiList={resolvedSig.administrasiList}
+        kabagList={resolvedSig.kabagList}
         onChange={updateSignatories}
         onSave={saveSignatories}
-        canEdit={canEdit}
         accentColor="amber"
       />
 
@@ -690,15 +690,27 @@ export const OilDistributionSubView: React.FC<OilDistributionSubViewProps> = ({
         sortBy={sortBy}
         onSortByChange={(val) => setSortBy(val as any)}
         sortOptions={sortOptionsList}
-        onReset={() => {
+        hasActiveFilter={Boolean(startDate || endDate || filterUnit !== 'ALL' || searchTerm || sortBy !== 'DATE_DESC')}
+        onResetAll={() => {
           setStartDate('');
           setEndDate('');
           setFilterUnit('ALL');
           setSortBy('DATE_DESC');
           setSearchTerm('');
         }}
-        accentColor="amber"
-        resultSummary={`${filteredList.length} Transaksi • Total ${totalFilteredQty.toLocaleString('id-ID')} Ltr`}
+        resultSummary={
+          <>
+            <span>
+              Periode: <strong className="text-amber-400">{formatPeriodeLabel(startDate, endDate)}</strong> • Urutan:{' '}
+              <strong className="text-stone-200">{sortOptionsList.find((o) => o.value === sortBy)?.label}</strong>
+              {filterUnit !== 'ALL' && ` • Filter Unit: ${filterUnit}`}
+            </span>
+            <span>
+              Total Hasil: <strong className="text-stone-100">{filteredList.length}</strong> Transaksi •{' '}
+              <strong className="text-amber-400">{totalFilteredQty.toLocaleString('id-ID')}</strong> Ltr
+            </span>
+          </>
+        }
         extraFilters={
           availableUnitList.length > 0 ? (
             <select
@@ -1294,9 +1306,9 @@ export const OilDistributionSubView: React.FC<OilDistributionSubViewProps> = ({
         filename={previewFilename}
         onDownload={canExport && previewDownloadFn ? previewDownloadFn : undefined}
         signatoriesSummary={{
-          pembuat: `${signatories.pembuat} (${signatories.pembuatJabatan})`,
-          diperiksa: `${signatories.diperiksa} (${signatories.diperiksaJabatan})`,
-          diketahui: `${signatories.kabag} (${signatories.kabagJabatan})`,
+          pembuat: `${signatories.pembuatName} (${signatories.pembuatJabatan})`,
+          diperiksa: `${signatories.diperiksaName} (${signatories.diperiksaJabatan})`,
+          diketahui: `${signatories.disetujuiName} (${signatories.disetujuiJabatan})`,
         }}
       />
     </div>

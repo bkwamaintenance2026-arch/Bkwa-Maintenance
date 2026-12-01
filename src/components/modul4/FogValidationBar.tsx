@@ -123,18 +123,18 @@ export function useFogSignatories(manpowerList: ManpowerData[], currentUser: Use
 interface FogValidationBarProps {
   manpowerList: ManpowerData[];
   signatories: FogSignatoryState;
-  administrasiList: ManpowerData[];
-  kabagList: ManpowerData[];
+  administrasiList?: ManpowerData[];
+  kabagList?: ManpowerData[];
   onChange: (updater: FogSignatoryState | ((prev: FogSignatoryState) => FogSignatoryState)) => void;
   onSave?: () => void;
   accentColor?: 'amber' | 'orange' | 'blue' | 'emerald' | 'rose';
 }
 
 export const FogValidationBar: React.FC<FogValidationBarProps> = ({
-  manpowerList,
+  manpowerList = [],
   signatories,
-  administrasiList,
-  kabagList,
+  administrasiList = [],
+  kabagList = [],
   onChange,
   onSave,
   accentColor = 'amber',
@@ -145,8 +145,23 @@ export const FogValidationBar: React.FC<FogValidationBarProps> = ({
   const [customDiperiksa, setCustomDiperiksa] = useState(false);
   const [customDisetujui, setCustomDisetujui] = useState(false);
 
-  const adminChoices = administrasiList.length > 0 ? administrasiList : manpowerList;
-  const kabagChoices = kabagList.length > 0 ? kabagList : manpowerList;
+  const safeManpower = Array.isArray(manpowerList) ? manpowerList : [];
+  const safeAdmin = Array.isArray(administrasiList) && administrasiList.length > 0
+    ? administrasiList
+    : safeManpower.filter((m) => {
+        const j = (m.jabatan || '').toUpperCase().trim();
+        return j === 'ADMINISTRASI' || j.includes('ADMIN');
+      });
+  const safeKabag = Array.isArray(kabagList) && kabagList.length > 0
+    ? kabagList
+    : safeManpower.filter((m) => {
+        const j = (m.jabatan || '').toUpperCase().trim();
+        const n = (m.nama || '').toLowerCase().trim();
+        return n.includes('dodik') || n.includes('mariyadi') || j.includes('KABAG');
+      });
+
+  const adminChoices = safeAdmin.length > 0 ? safeAdmin : safeManpower;
+  const kabagChoices = safeKabag.length > 0 ? safeKabag : safeManpower;
 
   const badgeStyleMap: Record<string, string> = {
     amber: 'text-amber-400 border-amber-500/30 bg-amber-500/10',

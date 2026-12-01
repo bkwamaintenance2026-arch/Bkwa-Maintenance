@@ -333,9 +333,9 @@ export const GreaseSubView: React.FC<GreaseSubViewProps> = ({
     const base = greaseDistributions.filter((d) => {
       const matchSearch =
         !q ||
-        d.noUnit.toLowerCase().includes(q) ||
-        d.namaAlat.toLowerCase().includes(q) ||
-        d.namaGrease.toLowerCase().includes(q) ||
+        (d.noUnit || '').toLowerCase().includes(q) ||
+        (d.namaAlat || '').toLowerCase().includes(q) ||
+        (d.namaGrease || '').toLowerCase().includes(q) ||
         (d.picMekanik || '').toLowerCase().includes(q) ||
         (d.lokasiPelumasan || '').toLowerCase().includes(q) ||
         (d.noBon || '').toLowerCase().includes(q);
@@ -363,8 +363,8 @@ export const GreaseSubView: React.FC<GreaseSubViewProps> = ({
     const base = greaseStocks.filter((s) => {
       const matchSearch =
         !q ||
-        s.distributor.toLowerCase().includes(q) ||
-        s.namaGrease.toLowerCase().includes(q) ||
+        (s.distributor || '').toLowerCase().includes(q) ||
+        (s.namaGrease || '').toLowerCase().includes(q) ||
         (s.picGudang || '').toLowerCase().includes(q) ||
         (s.remark || '').toLowerCase().includes(q);
       const matchRange = matchesDateRange(s.tanggal, startDate, endDate);
@@ -762,10 +762,10 @@ export const GreaseSubView: React.FC<GreaseSubViewProps> = ({
       <FogValidationBar
         manpowerList={manpowerList}
         signatories={signatories}
-        resolved={resolvedSig}
+        administrasiList={resolvedSig.administrasiList}
+        kabagList={resolvedSig.kabagList}
         onChange={updateSignatories}
         onSave={saveSignatories}
-        canEdit={canEdit}
         accentColor="amber"
       />
 
@@ -790,17 +790,33 @@ export const GreaseSubView: React.FC<GreaseSubViewProps> = ({
           sortBy={sortBy}
           onSortByChange={(val) => setSortBy(val as any)}
           sortOptions={sortOptionsList}
-          onReset={() => {
+          hasActiveFilter={Boolean(startDate || endDate || searchTerm || sortBy !== 'DATE_DESC')}
+          onResetAll={() => {
             setStartDate('');
             setEndDate('');
             setSortBy('DATE_DESC');
             setSearchTerm('');
           }}
-          accentColor="amber"
           resultSummary={
-            activeTab === 'dist'
-              ? `${filteredDistributions.length} Bon • Total ${totalDistQty.toLocaleString('id-ID')} Kg`
-              : `${filteredStocks.length} Penerimaan • Total ${totalStockQty.toLocaleString('id-ID')} Kemasan`
+            <>
+              <span>
+                Periode: <strong className="text-amber-400">{formatPeriodeLabel(startDate, endDate)}</strong> • Urutan:{' '}
+                <strong className="text-stone-200">{sortOptionsList.find((o) => o.value === sortBy)?.label}</strong>
+              </span>
+              <span>
+                {activeTab === 'dist' ? (
+                  <>
+                    Total Hasil: <strong className="text-stone-100">{filteredDistributions.length}</strong> Bon •{' '}
+                    <strong className="text-amber-400">{totalDistQty.toLocaleString('id-ID')}</strong> Kg
+                  </>
+                ) : (
+                  <>
+                    Total Hasil: <strong className="text-stone-100">{filteredStocks.length}</strong> Penerimaan •{' '}
+                    <strong className="text-emerald-400">{totalStockQty.toLocaleString('id-ID')}</strong> Kemasan
+                  </>
+                )}
+              </span>
+            </>
           }
         />
       </div>
@@ -1391,9 +1407,9 @@ export const GreaseSubView: React.FC<GreaseSubViewProps> = ({
         filename={previewFilename}
         onDownload={canExport && previewDownloadFn ? previewDownloadFn : undefined}
         signatoriesSummary={{
-          pembuat: `${signatories.pembuat} (${signatories.pembuatJabatan})`,
-          diperiksa: `${signatories.diperiksa} (${signatories.diperiksaJabatan})`,
-          diketahui: `${signatories.kabag} (${signatories.kabagJabatan})`,
+          pembuat: `${signatories.pembuatName} (${signatories.pembuatJabatan})`,
+          diperiksa: `${signatories.diperiksaName} (${signatories.diperiksaJabatan})`,
+          diketahui: `${signatories.disetujuiName} (${signatories.disetujuiJabatan})`,
         }}
       />
     </div>

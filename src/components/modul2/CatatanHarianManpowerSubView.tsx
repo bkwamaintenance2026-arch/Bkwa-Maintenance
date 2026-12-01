@@ -35,7 +35,10 @@ import {
   Check,
   Coffee,
   Sliders,
-  Award
+  Award,
+  FileImage,
+  FileDown,
+  Loader2
 } from 'lucide-react';
 import {
   isDeveloper,
@@ -45,6 +48,8 @@ import {
   canUserExportModule,
   canUserPrintPreviewModule,
 } from '../../utils/storage';
+import { generateSuratPerintahLemburPDF } from '../../utils/modulePdfGenerators';
+import { exportGeneratedPdfToJpg, downloadGeneratedPdf } from '../../utils/pdfToJpg';
 
 // Helper hitung durasi lembur / jam kerja otomatis
 export const calculateOvertimeDuration = (
@@ -633,6 +638,43 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
         {ket || 'Hadir'}
       </span>
     );
+  };
+
+  const [isExportingJpg, setIsExportingJpg] = useState(false);
+
+  const buildLemburPdfResult = () => {
+    return generateSuratPerintahLemburPDF({
+      selectedDate,
+      formattedDate: formatDisplayDateIndo(selectedDate),
+      items: printItems,
+      lemburCount: dailyStats.lembur,
+      totalLemburHoursDecimal: dailyStats.totalLemburHoursDecimal,
+      signatories,
+      defaultAdminName,
+      kabagWorkshopName,
+      calculateDuration: calculateOvertimeDuration,
+    });
+  };
+
+  const handleExportLemburJpg = async () => {
+    if (!canPrintPreview) return;
+    if (isExportingJpg) return;
+    setIsExportingJpg(true);
+    try {
+      const generated = buildLemburPdfResult();
+      await exportGeneratedPdfToJpg(generated);
+    } catch (err) {
+      console.error('Gagal mengonversi Surat Perintah Lembur ke JPG:', err);
+      setFeedback({ type: 'error', message: 'Gagal menyimpan gambar JPG Surat Perintah Lembur.' });
+    } finally {
+      setIsExportingJpg(false);
+    }
+  };
+
+  const handleExportLemburPdf = () => {
+    if (!canExport && !canPrintPreview) return;
+    const generated = buildLemburPdfResult();
+    downloadGeneratedPdf(generated);
   };
 
   // Helper Cetak Langsung melalui Hidden iFrame (100% Anti-Blank & Bebas Konflik CSS Media Print)
@@ -2078,7 +2120,7 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
                 * Dokumen akan dicetak dalam format lanskap resmi PT. BATU KALI WELANG AMPUH (ETIKA09)
               </span>
 
-              <div className="flex items-center gap-2.5 ml-auto">
+              <div className="flex flex-wrap items-center gap-2 ml-auto">
                 <button
                   type="button"
                   onClick={() => setShowPrintModal(false)}
@@ -2088,19 +2130,44 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
                 </button>
 
                 {canPrintPreview && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      handleDirectPrintElement(
-                        'printable-lembur-area',
-                        `Surat_Perintah_Lembur_PT_BATU_KALI_WELANG_AMPUH_ETIKA09_${selectedDate}`
-                      )
-                    }
-                    className="flex items-center gap-2 px-5 py-2 rounded-xl text-xs font-bold text-stone-950 bg-amber-500 hover:bg-amber-400 transition shadow-md shadow-amber-500/20 active:scale-95"
-                  >
-                    <Printer className="w-4 h-4" />
-                    <span>Cetak Surat Perintah Lembur</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={handleExportLemburJpg}
+                      disabled={isExportingJpg}
+                      className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-500 transition shadow-md whitespace-nowrap disabled:opacity-60"
+                    >
+                      {isExportingJpg ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      ) : (
+                        <FileImage className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span>{isExportingJpg ? 'Menyimpan JPG...' : 'Simpan JPG (.jpg)'}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={handleExportLemburPdf}
+                      className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white bg-rose-600 hover:bg-rose-500 transition shadow-md whitespace-nowrap"
+                    >
+                      <FileDown className="w-3.5 h-3.5 shrink-0" />
+                      <span>Download PDF (.pdf)</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleDirectPrintElement(
+                          'printable-lembur-area',
+                          `Surat_Perintah_Lembur_PT_BATU_KALI_WELANG_AMPUH_ETIKA09_${selectedDate}`
+                        )
+                      }
+                      className="flex items-center gap-2 px-5 py-2 rounded-xl text-xs font-bold text-stone-950 bg-amber-500 hover:bg-amber-400 transition shadow-md shadow-amber-500/20 active:scale-95 whitespace-nowrap"
+                    >
+                      <Printer className="w-4 h-4 shrink-0" />
+                      <span>Cetak Surat Perintah Lembur</span>
+                    </button>
+                  </>
                 )}
               </div>
             </div>

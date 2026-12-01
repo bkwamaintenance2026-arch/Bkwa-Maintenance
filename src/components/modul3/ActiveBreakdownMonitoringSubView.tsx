@@ -54,8 +54,13 @@ import {
   ChevronUp,
   Lock,
   Edit3,
-  RotateCcw
+  RotateCcw,
+  FileImage,
+  FileDown,
+  Loader2
 } from 'lucide-react';
+import { generateMonitoringBreakdownPDF, generateSingleMoProgressPDF } from '../../utils/modulePdfGenerators';
+import { exportGeneratedPdfToJpg, downloadGeneratedPdf } from '../../utils/pdfToJpg';
 
 // Daftar label komponen khusus update pekerjaan sesuai permintaan user
 export const WORK_COMPONENT_OPTIONS: string[] = [
@@ -732,6 +737,48 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
     } finally {
       setSavingId(null);
     }
+  };
+
+  const [isExportingMonitoringJpg, setIsExportingMonitoringJpg] = useState(false);
+  const [isExportingSingleMoJpg, setIsExportingSingleMoJpg] = useState(false);
+
+  const buildMonitoringPdfResult = () => {
+    const draftPartsById: Record<string, BreakdownPartJasaItem[]> = {};
+    sortedBreakdowns.forEach((b) => {
+      if (formInputs[b.id]?.partsJasa) {
+        draftPartsById[b.id] = formInputs[b.id].partsJasa;
+      }
+    });
+    return generateMonitoringBreakdownPDF({
+      sortedBreakdowns,
+      stats,
+      expandedMoIds,
+      getLatestUpdate: getLatestBreakdownUpdate,
+      calculateDowntimeFn: calculateDowntime,
+      getSortedUpdatesFn: getSortedUpdates,
+      extractPartsFn: extractBreakdownPartsJasa,
+      draftPartsById,
+      signatories,
+      currentTimeStr: getCurrentTimeString(),
+    });
+  };
+
+  const handleExportMonitoringJpg = async () => {
+    if (isExportingMonitoringJpg) return;
+    setIsExportingMonitoringJpg(true);
+    try {
+      const result = buildMonitoringPdfResult();
+      await exportGeneratedPdfToJpg(result);
+    } catch (e) {
+      console.error('Gagal menyimpan JPG Laporan Monitoring Breakdown:', e);
+    } finally {
+      setIsExportingMonitoringJpg(false);
+    }
+  };
+
+  const handleExportMonitoringPdf = () => {
+    const result = buildMonitoringPdfResult();
+    downloadGeneratedPdf(result);
   };
 
   // Handler Expand All / Collapse All
@@ -1935,29 +1982,53 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {/* Tombol Setup Validasi Manual */}
                 <button
                   type="button"
                   onClick={() => setShowSignatorySetup(!showSignatorySetup)}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-mono font-bold transition cursor-pointer ${
+                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-mono font-bold transition cursor-pointer whitespace-nowrap ${
                     showSignatorySetup 
                       ? 'bg-amber-500/20 text-amber-300 border-amber-500/50' 
                       : 'bg-stone-900 text-stone-300 border-stone-700 hover:border-amber-500/50'
                   }`}
                   title="Atur penandatangan Dibuat Oleh, Diperiksa Oleh, dan Disetujui Oleh"
                 >
-                  <Settings className="w-3.5 h-3.5" />
+                  <Settings className="w-3.5 h-3.5 shrink-0" />
                   <span>Setup Validasi</span>
                   {showSignatorySetup ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
                 </button>
 
                 <button
                   type="button"
-                  onClick={() => handleDirectPrintElement('printable-monitoring-report-area', 'Laporan_Monitoring_Breakdown_PT_BATU_KALI_WELANG_AMPUH_ETIKA09')}
-                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-mono font-bold transition shadow cursor-pointer"
+                  onClick={handleExportMonitoringJpg}
+                  disabled={isExportingMonitoringJpg}
+                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-mono font-bold transition shadow cursor-pointer whitespace-nowrap disabled:opacity-60"
+                  title="Simpan seluruh dokumen Monitoring Breakdown sebagai satu gambar JPG (.jpg)"
                 >
-                  <Printer className="w-3.5 h-3.5" />
+                  {isExportingMonitoringJpg ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <FileImage className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>{isExportingMonitoringJpg ? 'Menyimpan...' : 'Simpan JPG (.jpg)'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleExportMonitoringPdf}
+                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-mono font-bold transition shadow cursor-pointer whitespace-nowrap"
+                >
+                  <FileDown className="w-3.5 h-3.5 shrink-0" />
+                  <span>Download PDF</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleDirectPrintElement('printable-monitoring-report-area', 'Laporan_Monitoring_Breakdown_PT_BATU_KALI_WELANG_AMPUH_ETIKA09')}
+                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-mono font-bold transition shadow cursor-pointer whitespace-nowrap"
+                >
+                  <Printer className="w-3.5 h-3.5 shrink-0" />
                   <span>Cetak Dokumen</span>
                 </button>
                 <button
@@ -2415,13 +2486,67 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={isExportingSingleMoJpg}
+                    onClick={async () => {
+                      if (isExportingSingleMoJpg) return;
+                      setIsExportingSingleMoJpg(true);
+                      try {
+                        const result = generateSingleMoProgressPDF({
+                          record: liveRecord,
+                          moRef,
+                          mergedParts: mergedPartsForPrint,
+                          sortedUpdates: getSortedUpdates(liveRecord),
+                          downtimeFormatted: calculateDowntime(liveRecord.tanggal, liveRecord.jamBreakdown).formatted,
+                          signatories,
+                          currentTimeStr: getCurrentTimeString(),
+                        });
+                        await exportGeneratedPdfToJpg(result);
+                      } catch (e) {
+                        console.error('Gagal menyimpan JPG Single MO:', e);
+                      } finally {
+                        setIsExportingSingleMoJpg(false);
+                      }
+                    }}
+                    className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-mono font-bold transition shadow cursor-pointer whitespace-nowrap disabled:opacity-60"
+                    title="Simpan lembar update progres & kebutuhan part MO ini sebagai JPG"
+                  >
+                    {isExportingSingleMoJpg ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <FileImage className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>{isExportingSingleMoJpg ? 'Menyimpan...' : 'Simpan JPG (.jpg)'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const result = generateSingleMoProgressPDF({
+                        record: liveRecord,
+                        moRef,
+                        mergedParts: mergedPartsForPrint,
+                        sortedUpdates: getSortedUpdates(liveRecord),
+                        downtimeFormatted: calculateDowntime(liveRecord.tanggal, liveRecord.jamBreakdown).formatted,
+                        signatories,
+                        currentTimeStr: getCurrentTimeString(),
+                      });
+                      downloadGeneratedPdf(result);
+                    }}
+                    className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-mono font-bold transition shadow cursor-pointer whitespace-nowrap"
+                  >
+                    <FileDown className="w-3.5 h-3.5 shrink-0" />
+                    <span>Download PDF</span>
+                  </button>
+
                   <button
                     type="button"
                     onClick={() => handleDirectPrintElement('printable-single-mo-area', `SPK_Progres_Part_MO_${moRef}_Unit_${liveRecord.noUnit}_PT_BKWA`)}
-                    className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-mono font-bold transition shadow cursor-pointer"
+                    className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-mono font-bold transition shadow cursor-pointer whitespace-nowrap"
                   >
-                    <Printer className="w-3.5 h-3.5" />
+                    <Printer className="w-3.5 h-3.5 shrink-0" />
                     <span>Cetak Dokumen</span>
                   </button>
                   <button

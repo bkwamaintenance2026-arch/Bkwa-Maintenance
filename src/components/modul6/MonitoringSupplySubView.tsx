@@ -35,8 +35,13 @@ import {
   Printer, 
   Trash2,
   Package,
-  Calendar
+  Calendar,
+  FileImage,
+  FileDown,
+  Loader2
 } from 'lucide-react';
+import { generateMonitoringSupplyPDF } from '../../utils/modulePdfGenerators';
+import { exportGeneratedPdfToJpg, downloadGeneratedPdf } from '../../utils/pdfToJpg';
 
 interface MonitoringSupplySubViewProps {
   breakdowns: BreakdownRecord[];
@@ -98,6 +103,7 @@ export const MonitoringSupplySubView: React.FC<MonitoringSupplySubViewProps> = (
 
   // Modal Print Preview
   const [showPrintModal, setShowPrintModal] = useState<boolean>(false);
+  const [isExportingJpg, setIsExportingJpg] = useState<boolean>(false);
 
   // Modal Catat Kedatangan Supply & Tanggal Req / Datang
   const [selectedTrackingForUpdate, setSelectedTrackingForUpdate] = useState<PartSupplyItemTracking | null>(null);
@@ -1252,13 +1258,47 @@ export const MonitoringSupplySubView: React.FC<MonitoringSupplySubViewProps> = (
                   </p>
                 </div>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={isExportingJpg}
+                  onClick={async () => {
+                    if (isExportingJpg) return;
+                    setIsExportingJpg(true);
+                    try {
+                      const result = generateMonitoringSupplyPDF({ groupedUnits });
+                      await exportGeneratedPdfToJpg(result);
+                    } finally {
+                      setIsExportingJpg(false);
+                    }
+                  }}
+                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-mono font-bold transition cursor-pointer whitespace-nowrap disabled:opacity-60"
+                  title="Simpan Monitoring Supply sebagai satu gambar JPG (.jpg)"
+                >
+                  {isExportingJpg ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <FileImage className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>{isExportingJpg ? 'Menyimpan...' : 'Simpan JPG (.jpg)'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const result = generateMonitoringSupplyPDF({ groupedUnits });
+                    downloadGeneratedPdf(result);
+                  }}
+                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-mono font-bold transition cursor-pointer whitespace-nowrap"
+                >
+                  <FileDown className="w-3.5 h-3.5 shrink-0" />
+                  <span>Download PDF</span>
+                </button>
                 <button
                   type="button"
                   onClick={handleDirectPrint}
-                  className="flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-mono font-bold transition cursor-pointer"
+                  className="flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-mono font-bold transition cursor-pointer whitespace-nowrap"
                 >
-                  <Printer className="w-3.5 h-3.5" />
+                  <Printer className="w-3.5 h-3.5 shrink-0" />
                   <span>Cetak Dokumen</span>
                 </button>
                 <button

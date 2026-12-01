@@ -37,8 +37,13 @@ import {
   X,
   FileText,
   BarChart3,
-  Edit3
+  Edit3,
+  FileImage,
+  Loader2
 } from 'lucide-react';
+import { PdfPreviewModal } from '../common/PdfPreviewModal';
+import { generateP2HRecordPDF } from '../../utils/modulePdfGenerators';
+import { exportGeneratedPdfToJpg } from '../../utils/pdfToJpg';
 
 interface P2HViewProps {
   units: AssetUnit[];
@@ -529,159 +534,34 @@ export const P2HView: React.FC<P2HViewProps> = ({
     URL.revokeObjectURL(url);
   };
 
-  // Cetak Dokumen P2H via Print Browser
+  const [showPdfPreview, setShowPdfPreview] = useState(false);
+  const [previewPdfUrl, setPreviewPdfUrl] = useState<string | null>(null);
+  const [previewFilename, setPreviewFilename] = useState('');
+  const [previewP2HRecord, setPreviewP2HRecord] = useState<P2HRecord | null>(null);
+  const [isExportingJpg, setIsExportingJpg] = useState(false);
+
+  // Cetak / Pratinjau Dokumen P2H (PDF, Print & Save as JPG)
   const handlePrintP2HRecord = (rec: P2HRecord) => {
     if (!canPrintPreview) {
       setFeedback({ type: 'error', message: 'Akses Ditolak: Anda tidak memiliki izin mencetak dokumen P2H.' });
       return;
     }
-    const printWindow = window.open('', '_blank', 'width=900,height=700');
-    if (!printWindow) {
-      setFeedback({ type: 'error', message: 'Gagal membuka jendela cetak. Pastikan pop-up diizinkan di peramban Anda.' });
-      return;
+    const result = generateP2HRecordPDF(rec);
+    setPreviewP2HRecord(rec);
+    setPreviewPdfUrl(result.blobUrl);
+    setPreviewFilename(result.filename);
+    setShowPdfPreview(true);
+  };
+
+  const handleSaveP2HJpg = async (rec: P2HRecord) => {
+    if (!canPrintPreview || isExportingJpg) return;
+    setIsExportingJpg(true);
+    try {
+      const result = generateP2HRecordPDF(rec);
+      await exportGeneratedPdfToJpg(result);
+    } finally {
+      setIsExportingJpg(false);
     }
-
-    const waItems = (rec.items || []).filter((i) => i.category === 'WALKAROUND');
-    const kbItems = (rec.items || []).filter((i) => i.category === 'KABIN_OPERASIONAL');
-
-    printWindow.document.write(`
-      <!DOCTYPE html>
-      <html>
-      <head>
-        <title>Form P2H - ${rec.noP2H} - ${rec.noUnit}</title>
-        <style>
-          body { font-family: Arial, sans-serif; margin: 20px; color: #111; font-size: 12px; }
-          .header { text-align: center; border-bottom: 2px solid #222; padding-bottom: 10px; margin-bottom: 15px; }
-          .company { font-size: 16px; font-weight: bold; }
-          .doc-title { font-size: 14px; font-weight: bold; margin-top: 5px; text-transform: uppercase; }
-          .info-table { width: 100%; border-collapse: collapse; margin-bottom: 15px; }
-          .info-table td { padding: 4px 6px; }
-          .check-table { width: 100%; border-collapse: collapse; margin-bottom: 15px; }
-          .check-table th, .check-table td { border: 1px solid #333; padding: 6px 8px; text-align: left; }
-          .check-table th { background: #f0f0f0; }
-          .status-ok { color: green; font-weight: bold; }
-          .status-bad { color: red; font-weight: bold; }
-          .status-na { color: #666; }
-          .badge-layak { display: inline-block; padding: 4px 8px; background: #e6ffed; border: 1px solid #52c41a; color: #389e0d; font-weight: bold; }
-          .badge-tidak { display: inline-block; padding: 4px 8px; background: #fff1f0; border: 1px solid #ffa39e; color: #cf1322; font-weight: bold; }
-          .sig-box { margin-top: 20px; display: flex; justify-content: space-between; }
-          .sig-col { text-align: center; width: 40%; }
-        </style>
-      </head>
-      <body>
-        <div class="header">
-          <div class="company">PT BATU KALI WELANG AMPUH (ETIKA)</div>
-          <div>DIVISI MAINTENANCE, QUARRY & ALAT BERAT</div>
-          <div class="doc-title">LEMBAR PEMERIKSAAN HARIAN (P2H) UNIT</div>
-          <div>No. Dokumen: <strong>${rec.noP2H}</strong> | Tanggal: ${rec.tanggal} ${rec.jam} WIB</div>
-        </div>
-
-        <table class="info-table">
-          <tr>
-            <td width="20%"><strong>Nama Operator:</strong></td>
-            <td width="30%">${rec.operatorName} (${rec.operatorJabatan || 'Operator'})</td>
-            <td width="20%"><strong>Jenis Unit:</strong></td>
-            <td width="30%">${rec.jenisAlat}</td>
-          </tr>
-          <tr>
-            <td><strong>No Unit (CN_NEW):</strong></td>
-            <td><strong>${rec.noUnit}</strong></td>
-            <td><strong>Nama Alat:</strong></td>
-            <td>${rec.namaAlat}</td>
-          </tr>
-          <tr>
-            <td><strong>Brand & Model:</strong></td>
-            <td>${rec.brandMerk || '-'} / ${rec.modelUnit || '-'}</td>
-            <td><strong>HM / KM:</strong></td>
-            <td><strong>${rec.hmKm}</strong></td>
-          </tr>
-        </table>
-
-        <h4>I. WALKAROUND CHECK (SEKELILING UNIT)</h4>
-        <table class="check-table">
-          <thead>
-            <tr>
-              <th width="5%">No</th>
-              <th width="35%">Item Pemeriksaan</th>
-              <th width="15%">Hasil Cek</th>
-              <th width="45%">Catatan Kerusakan / Abnormalitas</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${waItems.map((item, idx) => `
-              <tr>
-                <td align="center">${idx + 1}</td>
-                <td><strong>${item.title}</strong><br><small style="color:#555">${item.description}</small></td>
-                <td>
-                  <span class="${item.status === 'OK' ? 'status-ok' : (item.status === 'RUSAK_ABNORMAL' ? 'status-bad' : 'status-na')}">
-                    ${item.status === 'OK' ? '✓ OK' : (item.status === 'RUSAK_ABNORMAL' ? '✗ RUSAK / ABNORMAL' : '- TIDAK ADA')}
-                  </span>
-                </td>
-                <td>${item.catatanKerusakan || '-'}</td>
-              </tr>
-            `).join('')}
-          </tbody>
-        </table>
-
-        <h4>II. PEMERIKSAAN KABIN & OPERASIONAL</h4>
-        <table class="check-table">
-          <thead>
-            <tr>
-              <th width="5%">No</th>
-              <th width="35%">Item Pemeriksaan</th>
-              <th width="15%">Hasil Cek</th>
-              <th width="45%">Catatan Kerusakan / Abnormalitas</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${kbItems.map((item, idx) => `
-              <tr>
-                <td align="center">${idx + 1}</td>
-                <td><strong>${item.title}</strong><br><small style="color:#555">${item.description}</small></td>
-                <td>
-                  <span class="${item.status === 'OK' ? 'status-ok' : (item.status === 'RUSAK_ABNORMAL' ? 'status-bad' : 'status-na')}">
-                    ${item.status === 'OK' ? '✓ OK' : (item.status === 'RUSAK_ABNORMAL' ? '✗ RUSAK / ABNORMAL' : '- TIDAK ADA')}
-                  </span>
-                </td>
-                <td>${item.catatanKerusakan || '-'}</td>
-              </tr>
-            `).join('')}
-          </tbody>
-        </table>
-
-        <div style="margin-top: 15px; border: 1px solid #333; padding: 10px;">
-          <div><strong>STATUS KELAYAKAN AKHIR:</strong> 
-            <span class="${rec.statusKelayakan === 'LAYAK_OPERASI' ? 'badge-layak' : 'badge-tidak'}">
-              ${rec.statusKelayakan === 'LAYAK_OPERASI' ? '✓ LAYAK OPERASI (SAFE TO OPERATE)' : '✗ TIDAK LAYAK / PERLU PERBAIKAN (UNSAFE)'}
-            </span>
-          </div>
-          ${rec.catatanUmum ? `<div style="margin-top:5px;"><strong>Catatan Umum Tambahan:</strong> ${rec.catatanUmum}</div>` : ''}
-          <div style="margin-top: 8px; font-size: 11px; color: #333;">
-            <em>Konfirmasi Digital: "Pengecekan telah dilakukan dengan jujur sesuai kondisi aktual unit di lapangan."</em>
-          </div>
-        </div>
-
-        <div class="sig-box">
-          <div class="sig-col">
-            <p>Operator Lapangan</p>
-            <br><br><br>
-            <p><strong>(${rec.operatorSignatureName})</strong></p>
-          </div>
-          <div class="sig-col">
-            <p>Pengawas / Foreman Maintenance</p>
-            <br><br><br>
-            <p><strong>( ..................................... )</strong></p>
-          </div>
-        </div>
-      </body>
-      </html>
-    `);
-
-    printWindow.document.close();
-    printWindow.focus();
-    setTimeout(() => {
-      printWindow.print();
-    }, 500);
   };
 
   return (
@@ -1630,16 +1510,31 @@ export const P2HView: React.FC<P2HViewProps> = ({
                 </h3>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {canPrintPreview && (
-                  <button
-                    type="button"
-                    onClick={() => handlePrintP2HRecord(viewingRecord)}
-                    className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-bold transition"
-                  >
-                    <Printer className="w-3.5 h-3.5" />
-                    <span>Cetak</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => handleSaveP2HJpg(viewingRecord)}
+                      disabled={isExportingJpg}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition whitespace-nowrap disabled:opacity-60"
+                    >
+                      {isExportingJpg ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                      ) : (
+                        <FileImage className="w-3.5 h-3.5 shrink-0" />
+                      )}
+                      <span>{isExportingJpg ? 'Menyimpan...' : 'Simpan JPG'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handlePrintP2HRecord(viewingRecord)}
+                      className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-bold transition whitespace-nowrap"
+                    >
+                      <Printer className="w-3.5 h-3.5 shrink-0" />
+                      <span>Print Preview</span>
+                    </button>
+                  </>
                 )}
 
                 <button
@@ -1771,6 +1666,23 @@ export const P2HView: React.FC<P2HViewProps> = ({
           </div>
         </div>
       )}
+
+      <PdfPreviewModal
+        isOpen={showPdfPreview}
+        onClose={() => setShowPdfPreview(false)}
+        title={previewP2HRecord ? `PRATINJAU PDF & JPG - FORM P2H ${previewP2HRecord.noP2H}` : 'PRATINJAU FORM P2H'}
+        subtitle="PT BATU KALI WELANG AMPUH • Divisi Maintenance & Alat Berat"
+        pdfBlobUrl={previewPdfUrl}
+        filename={previewFilename}
+        onDownload={
+          previewP2HRecord && canExport
+            ? () => {
+                const result = generateP2HRecordPDF(previewP2HRecord);
+                result.download();
+              }
+            : undefined
+        }
+      />
     </div>
   );
 };

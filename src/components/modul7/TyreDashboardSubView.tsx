@@ -30,8 +30,13 @@ import {
   Sparkles,
   RefreshCw,
   Clock,
-  Gauge
+  Gauge,
+  FileImage,
+  Loader2
 } from 'lucide-react';
+import { PdfPreviewModal } from '../common/PdfPreviewModal';
+import { generateTyreDashboardPDF } from '../../utils/modulePdfGenerators';
+import { exportGeneratedPdfToJpg } from '../../utils/pdfToJpg';
 
 interface TyreDashboardSubViewProps {
   units: (AssetUnit | HeavyEquipment)[];
@@ -67,6 +72,10 @@ export const TyreDashboardSubView: React.FC<TyreDashboardSubViewProps> = ({
   const [priorityFilter, setPriorityFilter] = useState<'ALL' | 'CRITICAL' | 'WARNING' | 'SAFE'>('ALL');
   const [selectedUnitCn, setSelectedUnitCn] = useState<string>('ALL');
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  const [showPdfPreview, setShowPdfPreview] = useState<boolean>(false);
+  const [previewPdfUrl, setPreviewPdfUrl] = useState<string | null>(null);
+  const [previewFilename, setPreviewFilename] = useState<string>('');
+  const [isExportingJpg, setIsExportingJpg] = useState<boolean>(false);
 
   // Helper CN & Nama Alat
   const getUnitCn = (u: any): string => u?.cnNew || u?.codeNumber || u?.kodeUnit || '';
@@ -226,6 +235,63 @@ export const TyreDashboardSubView: React.FC<TyreDashboardSubViewProps> = ({
     URL.revokeObjectURL(url);
   };
 
+  const buildTyrePdfResult = () => {
+    const unitNamesByCn: Record<string, string> = {};
+    units.forEach((u) => {
+      const cn = getUnitCn(u);
+      if (cn) unitNamesByCn[cn] = getUnitName(u);
+    });
+    const filterParts = [
+      priorityFilter === 'ALL' ? 'Semua Prioritas' : `Prioritas: ${priorityFilter}`,
+      selectedUnitCn === 'ALL' ? 'Semua Unit' : `Unit: ${selectedUnitCn}`,
+    ];
+    if (searchTerm.trim()) filterParts.push(`Cari: "${searchTerm.trim()}"`);
+
+    return generateTyreDashboardPDF({
+      items: filteredMonitoringList.map((t) => ({
+        kodeTyre: t.kodeTyre,
+        currentUnit: t.currentUnit,
+        currentPosisi: t.currentPosisi,
+        merkTyre: t.merkTyre,
+        ukuranTyre: t.ukuranTyre,
+        initialDepth: t.initialDepth,
+        currentDepth: t.currentDepth,
+        remainingPercent: t.remainingPercent,
+        wearPercent: t.wearPercent,
+        urgencyLabel: t.urgencyLabel,
+        lastInstallDate: t.lastInstall?.tanggal,
+      })),
+      unitNamesByCn,
+      stats: {
+        criticalCount,
+        warningCount,
+        safeCount,
+        availableStockCount,
+      },
+      filterInfo: filterParts.join(' • '),
+      currentUser,
+    });
+  };
+
+  const handleOpenTyrePrintPreview = () => {
+    if (!canPrintPreview) return;
+    const result = buildTyrePdfResult();
+    setPreviewPdfUrl(result.blobUrl);
+    setPreviewFilename(result.filename);
+    setShowPdfPreview(true);
+  };
+
+  const handleSaveTyreJpg = async () => {
+    if (!canPrintPreview || isExportingJpg) return;
+    setIsExportingJpg(true);
+    try {
+      const result = buildTyrePdfResult();
+      await exportGeneratedPdfToJpg(result);
+    } finally {
+      setIsExportingJpg(false);
+    }
+  };
+
   // Visual Wheel Position Map untuk Unit Terpilih
   const activeInspectionUnit = selectedUnitCn !== 'ALL' ? selectedUnitCn : (unitsWithTyres[0] || 'DT01');
   const tyresForInspectionUnit = installedTyres.filter((t) => t.currentUnit === activeInspectionUnit);
@@ -276,14 +342,29 @@ export const TyreDashboardSubView: React.FC<TyreDashboardSubViewProps> = ({
             )}
 
             {canPrintPreview && (
-              <button
-                type="button"
-                onClick={() => window.print()}
-                className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-200 border border-stone-700 text-xs font-semibold shadow-md transition"
-              >
-                <Printer className="w-3.5 h-3.5 text-blue-400" />
-                <span>Cetak Radar</span>
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={handleSaveTyreJpg}
+                  disabled={isExportingJpg}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow-md transition whitespace-nowrap disabled:opacity-60"
+                >
+                  {isExportingJpg ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                  ) : (
+                    <FileImage className="w-3.5 h-3.5 shrink-0" />
+                  )}
+                  <span>{isExportingJpg ? 'Menyimpan...' : 'Simpan JPG (.jpg)'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleOpenTyrePrintPreview}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-200 border border-stone-700 text-xs font-semibold shadow-md transition whitespace-nowrap"
+                >
+                  <Printer className="w-3.5 h-3.5 text-blue-400 shrink-0" />
+                  <span>Print Preview Radar</span>
+                </button>
+              </>
             )}
           </div>
         </div>
@@ -962,6 +1043,23 @@ export const TyreDashboardSubView: React.FC<TyreDashboardSubViewProps> = ({
           </div>
         </div>
       )}
+
+      <PdfPreviewModal
+        isOpen={showPdfPreview}
+        onClose={() => setShowPdfPreview(false)}
+        title="PRATINJAU PDF & JPG - RADAR MONITORING KEAUSAN TYRE"
+        subtitle="PT BATU KALI WELANG AMPUH • Divisi Tyre Management"
+        pdfBlobUrl={previewPdfUrl}
+        filename={previewFilename}
+        onDownload={
+          canExport
+            ? () => {
+                const result = buildTyrePdfResult();
+                result.download();
+              }
+            : undefined
+        }
+      />
     </div>
   );
 };

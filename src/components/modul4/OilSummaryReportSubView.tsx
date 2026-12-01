@@ -10,6 +10,7 @@ import {
 import { resolveOilSummarySignatories } from '../../utils/reportSignatories';
 import { generateOilSummaryReportPDF, exportOilSummaryReportToPDF } from '../../utils/pdfGenerator';
 import { PdfPreviewModal } from '../common/PdfPreviewModal';
+import { exportGeneratedPdfToJpg } from '../../utils/pdfToJpg';
 import { BkwaLogo } from '../BkwaLogo';
 import { isDeveloper, canUserEditModule, canUserExportModule, canUserPrintPreviewModule } from '../../utils/storage';
 import { 
@@ -37,7 +38,9 @@ import {
   Check, 
   Edit3,
   Save,
-  ArrowUpDown
+  ArrowUpDown,
+  FileImage,
+  Loader2
 } from 'lucide-react';
 import { getTimestampMs } from './FogDateRangeBar';
 
@@ -417,6 +420,37 @@ export const OilSummaryReportSubView: React.FC<OilSummaryReportSubViewProps> = (
     } catch (e) {
       console.error('Error exporting Oil Summary PDF', e);
       setShowPrintModal(true);
+    }
+  };
+
+  const [isExportingJpg, setIsExportingJpg] = useState(false);
+
+  const handleExportJpg = async () => {
+    if (!canPrintPreview && !canExport) return;
+    if (isExportingJpg) return;
+    setIsExportingJpg(true);
+    try {
+      const result = generateOilSummaryReportPDF({
+        startDate: startDate || undefined,
+        endDate: endDate || undefined,
+        selectedOilType: selectedOilType !== 'ALL' ? selectedOilType : undefined,
+        picFogName: picFog,
+        picFogJabatan: picFogJabatan,
+        inventoryName: inventoryUser,
+        inventoryJabatan: inventoryJabatan,
+        kabagWorkshopName: kabagWorkshop,
+        kabagWorkshopJabatan: kabagWorkshopJabatan,
+        currentUser,
+        oilDistributions,
+        oilStockInputs,
+        periodBalance,
+        availableOilTypes,
+      });
+      await exportGeneratedPdfToJpg(result);
+    } catch (e) {
+      console.error('Error exporting Oil Summary JPG', e);
+    } finally {
+      setIsExportingJpg(false);
     }
   };
 
@@ -1334,14 +1368,31 @@ export const OilSummaryReportSubView: React.FC<OilSummaryReportSubViewProps> = (
                 </span>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {canPrintPreview && (
+                  <button
+                    type="button"
+                    onClick={handleExportJpg}
+                    disabled={isExportingJpg}
+                    className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs font-mono transition flex items-center gap-1.5 shadow whitespace-nowrap disabled:opacity-60"
+                    title="Simpan seluruh dokumen Summary Oli sebagai satu gambar JPG (.jpg)"
+                  >
+                    {isExportingJpg ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <FileImage className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>{isExportingJpg ? 'Menyimpan JPG...' : 'Simpan JPG (.jpg)'}</span>
+                  </button>
+                )}
+
                 {canExport && (
                   <button
                     type="button"
                     onClick={handleExportPDF}
-                    className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-stone-950 font-black text-xs font-mono transition flex items-center gap-1.5 shadow"
+                    className="px-3.5 py-1.5 rounded-xl bg-gradient-to-r from-emerald-500 to-teal-600 hover:from-emerald-400 hover:to-teal-500 text-stone-950 font-black text-xs font-mono transition flex items-center gap-1.5 shadow whitespace-nowrap"
                   >
-                    <FileDown className="w-3.5 h-3.5" />
+                    <FileDown className="w-3.5 h-3.5 shrink-0" />
                     <span>Download PDF</span>
                   </button>
                 )}
@@ -1350,9 +1401,9 @@ export const OilSummaryReportSubView: React.FC<OilSummaryReportSubViewProps> = (
                   <button
                     type="button"
                     onClick={handlePrintBrowser}
-                    className="px-3.5 py-1.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-200 border border-stone-700 font-bold text-xs font-mono transition flex items-center gap-1.5 shadow"
+                    className="px-3.5 py-1.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-200 border border-stone-700 font-bold text-xs font-mono transition flex items-center gap-1.5 shadow whitespace-nowrap"
                   >
-                    <Printer className="w-3.5 h-3.5 text-emerald-400" />
+                    <Printer className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                     <span>Print Browser</span>
                   </button>
                 )}
