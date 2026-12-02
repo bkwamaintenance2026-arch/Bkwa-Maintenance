@@ -106,6 +106,9 @@ service cloud.firestore {
     match /tyre_removes/{id} {
       allow read, write: if true;
     }
+    match /tyre_pressure_checks/{checkId} {
+      allow read, write: if true;
+    }
 
     // Dokumen Master Part & Material Katalog + Paket RPL (Modul 8)
     match /master_parts/{id} {

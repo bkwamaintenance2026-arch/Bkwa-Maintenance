@@ -36,6 +36,7 @@ import {
   TyreRegistration,
   TyreInstallRecord,
   TyreRemoveRecord,
+  TyrePressureCheckRecord,
   TyreStatus,
   TyreJenis,
   OutFieldFuelRecord,
@@ -116,6 +117,7 @@ const STORAGE_KEYS = {
   TYRE_REGISTRATIONS: 'bkwa_tyre_registrations_v1',
   TYRE_INSTALLS: 'bkwa_tyre_installs_v1',
   TYRE_REMOVES: 'bkwa_tyre_removes_v1',
+  TYRE_PRESSURE_CHECKS: 'bkwa_tyre_pressure_checks_v1',
   ACTIVITY_LOGS: 'bkwa_activity_logs_v2',
   CUSTOM_LOGO: 'bkwa_company_custom_logo',
   MASTER_PARTS: 'bkwa_master_parts_v1',
@@ -5537,6 +5539,122 @@ export function deleteTyreRemove(id: string): { success: boolean; message: strin
   });
 
   return { success: true, message: `Catatan pelepasan tyre ${target.kodeTyre} berhasil dihapus!` };
+}
+
+// 4. Tyre Check Pressure (Modul 7 Rebuild - Tab 1)
+export function getAllTyrePressureChecks(): TyrePressureCheckRecord[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.TYRE_PRESSURE_CHECKS);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (e) {
+    console.error('Error reading tyre pressure checks', e);
+    return [];
+  }
+}
+
+export function saveTyrePressureChecks(list: TyrePressureCheckRecord[]): void {
+  try {
+    localStorage.setItem(STORAGE_KEYS.TYRE_PRESSURE_CHECKS, JSON.stringify(list));
+  } catch (e) {
+    console.error('Error saving tyre pressure checks', e);
+  }
+}
+
+export function addOrUpdateTyrePressureCheck(
+  data: Omit<TyrePressureCheckRecord, 'id' | 'createdAt' | 'updatedAt'>,
+  idToEdit?: string
+): { success: boolean; message: string; record?: TyrePressureCheckRecord } {
+  const cleanCn = (data.cnNew || '').trim();
+  if (!cleanCn) {
+    return { success: false, message: 'Unit wajib dipilih.' };
+  }
+  if (!data.tanggal) {
+    return { success: false, message: 'Tanggal pengecekan wajib diisi.' };
+  }
+  if (!Array.isArray(data.readings) || data.readings.length === 0) {
+    return { success: false, message: 'Minimal satu posisi ban harus diisi nilai PSI.' };
+  }
+
+  const currentList = getAllTyrePressureChecks();
+  const now = new Date().toISOString();
+  let savedRecord: TyrePressureCheckRecord;
+
+  const cleanReadings = data.readings
+    .filter((r) => Number.isFinite(Number(r.psi)) && Number(r.psi) > 0)
+    .map((r) => ({
+      positionCode: String(r.positionCode).trim(),
+      positionLabel: String(r.positionLabel || r.positionCode).trim(),
+      psi: Number(r.psi),
+    }));
+
+  if (cleanReadings.length === 0) {
+    return { success: false, message: 'Nilai PSI harus berupa angka lebih dari 0.' };
+  }
+
+  if (idToEdit) {
+    const idx = currentList.findIndex((item) => item.id === idToEdit);
+    if (idx === -1) {
+      return { success: false, message: 'Data Check Pressure tidak ditemukan.' };
+    }
+    savedRecord = {
+      ...currentList[idx],
+      ...data,
+      cnNew: cleanCn,
+      readings: cleanReadings,
+      updatedAt: now,
+    };
+    currentList[idx] = savedRecord;
+  } else {
+    savedRecord = {
+      ...data,
+      id: `tp-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
+      cnNew: cleanCn,
+      readings: cleanReadings,
+      createdAt: now,
+      updatedAt: now,
+    };
+    currentList.unshift(savedRecord);
+  }
+
+  saveTyrePressureChecks(currentList);
+  syncItemToFirestore('tyre_pressure_checks', savedRecord.id, savedRecord);
+
+  logActivity({
+    aksi: idToEdit ? 'UPDATE' : 'CREATE',
+    keterangan: `${idToEdit ? 'Update' : 'Input'} Check Pressure Ban Unit ${cleanCn} (${cleanReadings.length} posisi, HM/KM ${data.hmKm})`,
+    detailUnit: cleanCn,
+  });
+
+  return {
+    success: true,
+    message: `Check Pressure unit ${cleanCn} (${cleanReadings.length} posisi ban) berhasil disimpan!`,
+    record: savedRecord,
+  };
+}
+
+export function deleteTyrePressureCheck(id: string): { success: boolean; message: string } {
+  const currentList = getAllTyrePressureChecks();
+  const target = currentList.find((item) => item.id === id);
+  if (!target) {
+    return { success: false, message: 'Data Check Pressure tidak ditemukan.' };
+  }
+
+  const filtered = currentList.filter((item) => item.id !== id);
+  saveTyrePressureChecks(filtered);
+  deleteItemFromFirestore('tyre_pressure_checks', id, target);
+
+  logActivity({
+    aksi: 'DELETE',
+    keterangan: `Hapus Check Pressure Ban Unit ${target.cnNew} tanggal ${target.tanggal}`,
+    detailUnit: target.cnNew,
+  });
+
+  return {
+    success: true,
+    message: `Data Check Pressure unit ${target.cnNew} (${target.tanggal}) berhasil dihapus!`,
+  };
 }
 
 // ============================================================

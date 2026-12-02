@@ -1131,6 +1131,123 @@ export const TYRE_POSITION_OPTIONS = [
 export const TYRE_JENIS_OPTIONS: TyreJenis[] = ['New', 'Used', 'Vulkanisir'];
 
 // ============================================================
+// MODUL 7 (REBUILD): TAB 1 - CHECK PRESSURE TYRE
+// ============================================================
+
+export type WheelLayoutType = '4_WHEELS' | '6_WHEELS' | '10_WHEELS';
+
+export interface TyrePressurePositionSpec {
+  positionCode: string;
+  positionLabel: string;
+  axleGroup: string;
+  side: 'L' | 'R';
+}
+
+export interface TyrePressureReading {
+  positionCode: string;
+  positionLabel: string;
+  psi: number;
+}
+
+export interface TyrePressureCheckRecord {
+  id: string;
+  tanggal: string;              // Tanggal pengecekan (YYYY-MM-DD)
+  cnNew: string;                // CN_NEW Unit (Modul 1)
+  namaAlat: string;             // Nama Alat otomatis dari Modul 1
+  hmKm: number;                 // HM/KM unit saat check pressure
+  wheelLayout: WheelLayoutType; // Layout jumlah roda unit
+  readings: TyrePressureReading[]; // Nilai PSI untuk setiap posisi ban yang diperiksa
+  createdAt: string;
+  updatedAt: string;
+  createdBy?: string;
+}
+
+export const TYRE_PRESSURE_LAYOUTS: Record<
+  WheelLayoutType,
+  {
+    label: string;
+    shortLabel: string;
+    axles: {
+      axleTitle: string;
+      left: TyrePressurePositionSpec[];
+      right: TyrePressurePositionSpec[];
+    }[];
+  }
+> = {
+  '4_WHEELS': {
+    label: '4 Roda (Loader / Grader / LV / Support)',
+    shortLabel: '4 Roda',
+    axles: [
+      {
+        axleTitle: 'As Depan',
+        left: [{ positionCode: 'FL', positionLabel: 'Depan Kiri', axleGroup: 'As Depan', side: 'L' }],
+        right: [{ positionCode: 'FR', positionLabel: 'Depan Kanan', axleGroup: 'As Depan', side: 'R' }],
+      },
+      {
+        axleTitle: 'As Belakang',
+        left: [{ positionCode: 'RL', positionLabel: 'Belakang Kiri', axleGroup: 'As Belakang', side: 'L' }],
+        right: [{ positionCode: 'RR', positionLabel: 'Belakang Kanan', axleGroup: 'As Belakang', side: 'R' }],
+      },
+    ],
+  },
+  '6_WHEELS': {
+    label: '6 Roda (Dump Truck Engkel / 4x2)',
+    shortLabel: '6 Roda',
+    axles: [
+      {
+        axleTitle: 'As Depan',
+        left: [{ positionCode: 'FL', positionLabel: 'Depan Kiri', axleGroup: 'As Depan', side: 'L' }],
+        right: [{ positionCode: 'FR', positionLabel: 'Depan Kanan', axleGroup: 'As Depan', side: 'R' }],
+      },
+      {
+        axleTitle: 'As Belakang (Ganda)',
+        left: [
+          { positionCode: 'RL-OUT', positionLabel: 'Blkg Kiri Luar', axleGroup: 'As Belakang', side: 'L' },
+          { positionCode: 'RL-IN', positionLabel: 'Blkg Kiri Dalam', axleGroup: 'As Belakang', side: 'L' },
+        ],
+        right: [
+          { positionCode: 'RR-IN', positionLabel: 'Blkg Kanan Dalam', axleGroup: 'As Belakang', side: 'R' },
+          { positionCode: 'RR-OUT', positionLabel: 'Blkg Kanan Luar', axleGroup: 'As Belakang', side: 'R' },
+        ],
+      },
+    ],
+  },
+  '10_WHEELS': {
+    label: '10 Roda (Dump Truck Tronton / 6x4)',
+    shortLabel: '10 Roda',
+    axles: [
+      {
+        axleTitle: 'As Depan',
+        left: [{ positionCode: 'FL', positionLabel: 'Depan Kiri', axleGroup: 'As Depan', side: 'L' }],
+        right: [{ positionCode: 'FR', positionLabel: 'Depan Kanan', axleGroup: 'As Depan', side: 'R' }],
+      },
+      {
+        axleTitle: 'As Tengah (Drive 1)',
+        left: [
+          { positionCode: 'ML-OUT', positionLabel: 'Tengah Kiri Luar', axleGroup: 'As Tengah', side: 'L' },
+          { positionCode: 'ML-IN', positionLabel: 'Tengah Kiri Dalam', axleGroup: 'As Tengah', side: 'L' },
+        ],
+        right: [
+          { positionCode: 'MR-IN', positionLabel: 'Tengah Kanan Dalam', axleGroup: 'As Tengah', side: 'R' },
+          { positionCode: 'MR-OUT', positionLabel: 'Tengah Kanan Luar', axleGroup: 'As Tengah', side: 'R' },
+        ],
+      },
+      {
+        axleTitle: 'As Belakang (Drive 2)',
+        left: [
+          { positionCode: 'RL-OUT', positionLabel: 'Blkg Kiri Luar', axleGroup: 'As Belakang', side: 'L' },
+          { positionCode: 'RL-IN', positionLabel: 'Blkg Kiri Dalam', axleGroup: 'As Belakang', side: 'L' },
+        ],
+        right: [
+          { positionCode: 'RR-IN', positionLabel: 'Blkg Kanan Dalam', axleGroup: 'As Belakang', side: 'R' },
+          { positionCode: 'RR-OUT', positionLabel: 'Blkg Kanan Luar', axleGroup: 'As Belakang', side: 'R' },
+        ],
+      },
+    ],
+  },
+};
+
+// ============================================================
 // MODUL 4: SUB MODUL OUT FIELD FUEL USED (SPBU LUAR)
 // ============================================================
 

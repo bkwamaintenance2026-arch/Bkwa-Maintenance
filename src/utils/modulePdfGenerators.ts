@@ -1609,3 +1609,151 @@ export function generateTyreDashboardPDF({
 
   return finalizePdf(doc, `Monitoring_Tyre_PT_BKWA_${dateStr}.pdf`, 'Dashboard Monitoring Keausan Tyre');
 }
+
+// ============================================================================
+// 10. MODUL 7 (REBUILD): Tab 1 - Monitoring Check Pressure Tyre
+// ============================================================================
+export function generateTyrePressureCheckPDF({
+  records,
+  stats,
+  filterInfo,
+  currentUser,
+}: {
+  records: Array<{
+    tanggal: string;
+    cnNew: string;
+    namaAlat: string;
+    hmKm: number;
+    wheelLayoutLabel: string;
+    readingsSummary: string;
+    worstDeltaLabel: string;
+  }>;
+  stats: {
+    totalChecks: number;
+    totalUnits: number;
+    dropCount: number;
+    sharpDropCount: number;
+  };
+  filterInfo: string;
+  currentUser: UserAccount;
+}): GeneratedPDFResult {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const nowStr = new Date().toLocaleString('id-ID', { hour12: false });
+  const dateStr = new Date().toISOString().split('T')[0];
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.setTextColor(...MUTED_GRAY);
+  doc.text('DIVISI TYRE MANAGEMENT & WORKSHOP • QUARRY PURWOSARI', 14, 11);
+  doc.setTextColor(5, 150, 105);
+  doc.text('MODUL 7 — TAB 1: CHECK PRESSURE', 283, 11, { align: 'right' });
+
+  doc.setFontSize(15);
+  doc.setTextColor(...PRIMARY_AMBER);
+  doc.text('PT BATU KALI WELANG AMPUH (ETIKA09)', 148.5, 17, { align: 'center' });
+
+  doc.setFontSize(11);
+  doc.setTextColor(...DARK_SLATE);
+  doc.text('LAPORAN MONITORING CHECK PRESSURE BAN (PERBANDINGAN PSI SEBELUMNYA)', 148.5, 22.5, { align: 'center' });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.8);
+  doc.setTextColor(...MUTED_GRAY);
+  doc.text(
+    `Filter: ${filterInfo}   |   Total Baris: ${records.length}   |   Dicetak: ${nowStr}   |   Oleh: ${currentUser.fullName || currentUser.username}`,
+    148.5,
+    27.5,
+    { align: 'center' }
+  );
+  doc.setDrawColor(203, 213, 225);
+  doc.line(14, 30, 283, 30);
+
+  const cards = [
+    { label: 'TOTAL PENGECEKAN', val: `${stats.totalChecks} Sesi` },
+    { label: 'UNIT TERPANTAU', val: `${stats.totalUnits} Unit` },
+    { label: 'BAN TURUN TEKANAN', val: `${stats.dropCount} Posisi` },
+    { label: 'TURUN TAJAM (>= 10 PSI)', val: `${stats.sharpDropCount} Posisi` },
+  ];
+  cards.forEach((c, idx) => {
+    const x = 14 + idx * 68;
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(203, 213, 225);
+    doc.roundedRect(x, 32.5, 64, 10.5, 1.5, 1.5, 'FD');
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.5);
+    doc.setTextColor(...MUTED_GRAY);
+    doc.text(c.label, x + 32, 36.5, { align: 'center' });
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.setTextColor(...DARK_SLATE);
+    doc.text(c.val, x + 32, 41.2, { align: 'center' });
+  });
+
+  autoTable(doc, {
+    startY: 46,
+    head: [[
+      'No',
+      'Tanggal',
+      'Unit (CN)',
+      'Nama Alat',
+      'HM / KM',
+      'Layout',
+      'Hasil Ukur PSI (Posisi : Sekarang [Selisih vs Sebelumnya])',
+      'Catatan Selisih',
+    ]],
+    body: records.map((r, idx) => [
+      String(idx + 1),
+      r.tanggal,
+      r.cnNew,
+      r.namaAlat || '-',
+      r.hmKm.toLocaleString('id-ID'),
+      r.wheelLayoutLabel,
+      r.readingsSummary,
+      r.worstDeltaLabel,
+    ]),
+    theme: 'grid',
+    headStyles: { fillColor: DARK_SLATE, textColor: [255, 255, 255], fontSize: 7.2, halign: 'center' },
+    bodyStyles: { fontSize: 7, textColor: DARK_SLATE, cellPadding: 1.8, valign: 'middle' },
+    columnStyles: {
+      0: { halign: 'center', cellWidth: 8 },
+      1: { halign: 'center', cellWidth: 21 },
+      2: { fontStyle: 'bold', cellWidth: 20 },
+      3: { cellWidth: 34 },
+      4: { halign: 'right', cellWidth: 20 },
+      5: { halign: 'center', cellWidth: 18 },
+      6: { cellWidth: 118 },
+      7: { halign: 'center', fontStyle: 'bold', cellWidth: 30 },
+    },
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+    margin: { left: 14, right: 14 },
+  });
+
+  let finalY = (doc as any).lastAutoTable?.finalY || 140;
+  if (finalY > 158) {
+    doc.addPage();
+    finalY = 22;
+  } else {
+    finalY += 10;
+  }
+
+  drawThreeSignatories(doc, finalY, [
+    {
+      title: 'Dibuat Oleh:',
+      name: currentUser.fullName || currentUser.username,
+      role: 'Tyreman / Administrasi',
+    },
+    {
+      title: 'Diperiksa Oleh:',
+      name: 'Supervisor Maintenance',
+      role: 'Pengawas Tyre & Unit',
+    },
+    {
+      title: 'Disetujui Oleh:',
+      name: 'Dodik Mariyadi',
+      role: 'Kabag Workshop PT BKWA',
+    },
+  ]);
+
+  return finalizePdf(doc, `Check_Pressure_Tyre_PT_BKWA_${dateStr}.pdf`, 'Laporan Monitoring Check Pressure Ban');
+}
+

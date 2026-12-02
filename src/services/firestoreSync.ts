@@ -164,6 +164,10 @@ export function getDeterministicDocId(collectionName: string, item: any): string
     const key = (item.noPermintaan || item.id || '').toString().trim().replace(/[^a-zA-Z0-9_-]/g, '_');
     return key ? `spb_nu_${key}` : `spb_nu_${Date.now()}`;
   }
+  if (collectionName === 'tyre_pressure_checks') {
+    const id = (item.id || '').toString().trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+    return id ? `tp_${id}` : `tp_${Date.now()}`;
+  }
 
   return String(item.id || Date.now());
 }
@@ -620,6 +624,21 @@ export function deduplicateEntityList(collectionName: string, list: any[]): any[
     return Array.from(map.values());
   }
 
+  if (collectionName === 'tyre_pressure_checks') {
+    const map = new Map<string, any>();
+    list.forEach((item) => {
+      if (!item) return;
+      const key = String(item.id || '').trim();
+      if (!key) return;
+      if (map.has(key)) {
+        map.set(key, mergeByRecency(map.get(key), item));
+      } else {
+        map.set(key, item);
+      }
+    });
+    return Array.from(map.values());
+  }
+
   // Default: deduplikasi berdasarkan id
   const map = new Map<string, any>();
   list.forEach((item) => {
@@ -673,6 +692,7 @@ export function cleanLocalDuplicates(): void {
     cleanKey('bkwa_rpl_packages_v1', 'rpl_packages');
     cleanKey('bkwa_part_supply_trackings_v1', 'part_supply_trackings');
     cleanKey('bkwa_non_unit_purchase_requests_v1', 'non_unit_purchase_requests');
+    cleanKey('bkwa_tyre_pressure_checks_v1', 'tyre_pressure_checks');
   } catch (e) {
     console.warn('Error saat membersihkan duplikat lokal:', e);
   }
@@ -778,6 +798,7 @@ export async function uploadAllLocalDataToFirestore(): Promise<{ success: boolea
     await uploadCollectionFromKey('bkwa_tyre_registrations_v1', 'tyre_records', 'tyre_records');
     await uploadCollectionFromKey('bkwa_tyre_installs_v1', 'tyre_installs', 'tyre_installs');
     await uploadCollectionFromKey('bkwa_tyre_removes_v1', 'tyre_removes', 'tyre_removes');
+    await uploadCollectionFromKey('bkwa_tyre_pressure_checks_v1', 'tyre_pressure_checks', 'tyre_pressure_checks');
 
     // 9. Activity Logs
     await uploadCollectionFromKey('bkwa_activity_logs_v2', 'activity_logs', 'activity_logs');
@@ -884,6 +905,7 @@ export async function downloadAllFirestoreDataToLocal(): Promise<{
     await pullCollection('tyre_records', 'bkwa_tyre_registrations_v1', 'tyre_records');
     await pullCollection('tyre_installs', 'bkwa_tyre_installs_v1', 'tyre_installs');
     await pullCollection('tyre_removes', 'bkwa_tyre_removes_v1', 'tyre_removes');
+    await pullCollection('tyre_pressure_checks', 'bkwa_tyre_pressure_checks_v1', 'tyre_pressure_checks');
 
     // 9. Activity Logs
     await pullCollection('activity_logs', 'bkwa_activity_logs_v2', 'activity_logs');
@@ -943,6 +965,7 @@ export async function checkFirestoreDatabaseCounts(): Promise<{
     { module: 'Modul 6', name: 'Monitoring Supply Part & Jasa', collection: 'part_supply_trackings' },
     { module: 'Modul 6', name: 'SPB Non-Unit Workshop', collection: 'non_unit_purchase_requests' },
     { module: 'Modul 7', name: 'Registrasi Master Tyre (Ban)', collection: 'tyre_records' },
+    { module: 'Modul 7', name: 'Check Pressure Tyre', collection: 'tyre_pressure_checks' },
     { module: 'Modul 8', name: 'Master Part & Material Katalog', collection: 'master_parts' },
     { module: 'Modul 8', name: 'Paket RPL Service Periodic', collection: 'rpl_packages' },
     { module: 'Sistem', name: 'Akun Pengguna & Hak Akses', collection: 'users' },
@@ -1072,6 +1095,7 @@ export function setupRealtimeFirestoreListeners(onUpdateCallback?: (collection: 
   attachListener('tyre_records', 'bkwa_tyre_registrations_v1', 'tyre_records');
   attachListener('tyre_installs', 'bkwa_tyre_installs_v1', 'tyre_installs');
   attachListener('tyre_removes', 'bkwa_tyre_removes_v1', 'tyre_removes');
+  attachListener('tyre_pressure_checks', 'bkwa_tyre_pressure_checks_v1', 'tyre_pressure_checks');
 
   // 9. Activity Logs
   attachListener('activity_logs', 'bkwa_activity_logs_v2', 'activity_logs');
