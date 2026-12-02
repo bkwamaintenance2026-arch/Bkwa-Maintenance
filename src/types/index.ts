@@ -1136,6 +1136,39 @@ export const TYRE_JENIS_OPTIONS: TyreJenis[] = ['New', 'Used', 'Vulkanisir'];
 
 export type WheelLayoutType = '4_WHEELS' | '6_WHEELS' | '10_WHEELS';
 
+export type TyrePressureAllowedJenis = 'Dump Truck' | 'Support' | 'Wheel Loader';
+
+export const TYRE_PRESSURE_ALLOWED_JENIS: TyrePressureAllowedJenis[] = [
+  'Dump Truck',
+  'Support',
+  'Wheel Loader',
+];
+
+export type TyrePressureStatus = 'OK_SESUAI' | 'OK_TAMBAH_ANGIN';
+
+export const TYRE_PRESSURE_STATUS_OPTIONS: {
+  value: TyrePressureStatus;
+  label: string;
+  shortLabel: string;
+}[] = [
+  { value: 'OK_SESUAI', label: 'OK - Pressure sesuai', shortLabel: 'OK' },
+  { value: 'OK_TAMBAH_ANGIN', label: 'OK setelah penambahan angin', shortLabel: 'OK +Angin' },
+];
+
+export const TYRE_PRESSURE_STANDARDS = {
+  cold: {
+    title: 'Standar Pressure Kondisi Dingin',
+    front: '110-115 psi',
+    rear: '120-125 psi',
+  },
+  hot: {
+    title: 'Standar Pressure Kondisi Operasi/Panas',
+    front: '125-130 psi',
+    rear: '138-144 psi',
+  },
+  note: 'Pengecekan utamakan dalam Kondisi Dingin',
+} as const;
+
 export interface TyrePressurePositionSpec {
   positionCode: string;
   positionLabel: string;
@@ -1147,16 +1180,18 @@ export interface TyrePressureReading {
   positionCode: string;
   positionLabel: string;
   psi: number;
+  status?: TyrePressureStatus;
 }
 
 export interface TyrePressureCheckRecord {
   id: string;
   tanggal: string;              // Tanggal pengecekan (YYYY-MM-DD)
+  jenisUnit?: string;           // Jenis Unit Modul 1 (Dump Truck / Support / Wheel Loader)
   cnNew: string;                // CN_NEW Unit (Modul 1)
   namaAlat: string;             // Nama Alat otomatis dari Modul 1
   hmKm: number;                 // HM/KM unit saat check pressure
   wheelLayout: WheelLayoutType; // Layout jumlah roda unit
-  readings: TyrePressureReading[]; // Nilai PSI untuk setiap posisi ban yang diperiksa
+  readings: TyrePressureReading[]; // Nilai PSI + status untuk setiap posisi ban
   createdAt: string;
   updatedAt: string;
   createdBy?: string;
@@ -1175,39 +1210,39 @@ export const TYRE_PRESSURE_LAYOUTS: Record<
   }
 > = {
   '4_WHEELS': {
-    label: '4 Roda (Loader / Grader / LV / Support)',
+    label: '4 Roda (Wheel Loader / Support)',
     shortLabel: '4 Roda',
     axles: [
       {
         axleTitle: 'As Depan',
-        left: [{ positionCode: 'FL', positionLabel: 'Depan Kiri', axleGroup: 'As Depan', side: 'L' }],
-        right: [{ positionCode: 'FR', positionLabel: 'Depan Kanan', axleGroup: 'As Depan', side: 'R' }],
+        left: [{ positionCode: '#1', positionLabel: '#1 - Depan Kiri', axleGroup: 'As Depan', side: 'L' }],
+        right: [{ positionCode: '#2', positionLabel: '#2 - Depan Kanan', axleGroup: 'As Depan', side: 'R' }],
       },
       {
         axleTitle: 'As Belakang',
-        left: [{ positionCode: 'RL', positionLabel: 'Belakang Kiri', axleGroup: 'As Belakang', side: 'L' }],
-        right: [{ positionCode: 'RR', positionLabel: 'Belakang Kanan', axleGroup: 'As Belakang', side: 'R' }],
+        left: [{ positionCode: '#3', positionLabel: '#3 - Belakang Kiri', axleGroup: 'As Belakang', side: 'L' }],
+        right: [{ positionCode: '#4', positionLabel: '#4 - Belakang Kanan', axleGroup: 'As Belakang', side: 'R' }],
       },
     ],
   },
   '6_WHEELS': {
-    label: '6 Roda (Dump Truck Engkel / 4x2)',
+    label: '6 Roda (Dump Truck Engkel / Support 6 Roda)',
     shortLabel: '6 Roda',
     axles: [
       {
         axleTitle: 'As Depan',
-        left: [{ positionCode: 'FL', positionLabel: 'Depan Kiri', axleGroup: 'As Depan', side: 'L' }],
-        right: [{ positionCode: 'FR', positionLabel: 'Depan Kanan', axleGroup: 'As Depan', side: 'R' }],
+        left: [{ positionCode: '#1', positionLabel: '#1 - Depan Kiri', axleGroup: 'As Depan', side: 'L' }],
+        right: [{ positionCode: '#2', positionLabel: '#2 - Depan Kanan', axleGroup: 'As Depan', side: 'R' }],
       },
       {
         axleTitle: 'As Belakang (Ganda)',
         left: [
-          { positionCode: 'RL-OUT', positionLabel: 'Blkg Kiri Luar', axleGroup: 'As Belakang', side: 'L' },
-          { positionCode: 'RL-IN', positionLabel: 'Blkg Kiri Dalam', axleGroup: 'As Belakang', side: 'L' },
+          { positionCode: '#3', positionLabel: '#3 - Belakang Kiri Luar', axleGroup: 'As Belakang', side: 'L' },
+          { positionCode: '#4', positionLabel: '#4 - Belakang Kiri Dalam', axleGroup: 'As Belakang', side: 'L' },
         ],
         right: [
-          { positionCode: 'RR-IN', positionLabel: 'Blkg Kanan Dalam', axleGroup: 'As Belakang', side: 'R' },
-          { positionCode: 'RR-OUT', positionLabel: 'Blkg Kanan Luar', axleGroup: 'As Belakang', side: 'R' },
+          { positionCode: '#5', positionLabel: '#5 - Belakang Kanan Dalam', axleGroup: 'As Belakang', side: 'R' },
+          { positionCode: '#6', positionLabel: '#6 - Belakang Kanan Luar', axleGroup: 'As Belakang', side: 'R' },
         ],
       },
     ],
@@ -1218,29 +1253,29 @@ export const TYRE_PRESSURE_LAYOUTS: Record<
     axles: [
       {
         axleTitle: 'As Depan',
-        left: [{ positionCode: 'FL', positionLabel: 'Depan Kiri', axleGroup: 'As Depan', side: 'L' }],
-        right: [{ positionCode: 'FR', positionLabel: 'Depan Kanan', axleGroup: 'As Depan', side: 'R' }],
+        left: [{ positionCode: '#1', positionLabel: '#1 - Depan Kiri', axleGroup: 'As Depan', side: 'L' }],
+        right: [{ positionCode: '#2', positionLabel: '#2 - Depan Kanan', axleGroup: 'As Depan', side: 'R' }],
       },
       {
         axleTitle: 'As Tengah (Drive 1)',
         left: [
-          { positionCode: 'ML-OUT', positionLabel: 'Tengah Kiri Luar', axleGroup: 'As Tengah', side: 'L' },
-          { positionCode: 'ML-IN', positionLabel: 'Tengah Kiri Dalam', axleGroup: 'As Tengah', side: 'L' },
+          { positionCode: '#3', positionLabel: '#3 - Tengah Kiri Luar', axleGroup: 'As Tengah', side: 'L' },
+          { positionCode: '#4', positionLabel: '#4 - Tengah Kiri Dalam', axleGroup: 'As Tengah', side: 'L' },
         ],
         right: [
-          { positionCode: 'MR-IN', positionLabel: 'Tengah Kanan Dalam', axleGroup: 'As Tengah', side: 'R' },
-          { positionCode: 'MR-OUT', positionLabel: 'Tengah Kanan Luar', axleGroup: 'As Tengah', side: 'R' },
+          { positionCode: '#5', positionLabel: '#5 - Tengah Kanan Dalam', axleGroup: 'As Tengah', side: 'R' },
+          { positionCode: '#6', positionLabel: '#6 - Tengah Kanan Luar', axleGroup: 'As Tengah', side: 'R' },
         ],
       },
       {
         axleTitle: 'As Belakang (Drive 2)',
         left: [
-          { positionCode: 'RL-OUT', positionLabel: 'Blkg Kiri Luar', axleGroup: 'As Belakang', side: 'L' },
-          { positionCode: 'RL-IN', positionLabel: 'Blkg Kiri Dalam', axleGroup: 'As Belakang', side: 'L' },
+          { positionCode: '#7', positionLabel: '#7 - Belakang Kiri Luar', axleGroup: 'As Belakang', side: 'L' },
+          { positionCode: '#8', positionLabel: '#8 - Belakang Kiri Dalam', axleGroup: 'As Belakang', side: 'L' },
         ],
         right: [
-          { positionCode: 'RR-IN', positionLabel: 'Blkg Kanan Dalam', axleGroup: 'As Belakang', side: 'R' },
-          { positionCode: 'RR-OUT', positionLabel: 'Blkg Kanan Luar', axleGroup: 'As Belakang', side: 'R' },
+          { positionCode: '#9', positionLabel: '#9 - Belakang Kanan Dalam', axleGroup: 'As Belakang', side: 'R' },
+          { positionCode: '#10', positionLabel: '#10 - Belakang Kanan Luar', axleGroup: 'As Belakang', side: 'R' },
         ],
       },
     ],

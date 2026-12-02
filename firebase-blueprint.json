@@ -276,6 +276,7 @@
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
         "tanggal": { "type": "string", "maxLength": 50 },
+        "jenisUnit": { "type": "string", "maxLength": 100 },
         "cnNew": { "type": "string", "maxLength": 100 },
         "namaAlat": { "type": "string", "maxLength": 150 },
         "hmKm": { "type": "number" },

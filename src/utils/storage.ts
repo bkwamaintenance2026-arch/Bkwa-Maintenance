@@ -5587,6 +5587,7 @@ export function addOrUpdateTyrePressureCheck(
       positionCode: String(r.positionCode).trim(),
       positionLabel: String(r.positionLabel || r.positionCode).trim(),
       psi: Number(r.psi),
+      status: (r.status === 'OK_TAMBAH_ANGIN' ? 'OK_TAMBAH_ANGIN' : 'OK_SESUAI') as 'OK_SESUAI' | 'OK_TAMBAH_ANGIN',
     }));
 
   if (cleanReadings.length === 0) {

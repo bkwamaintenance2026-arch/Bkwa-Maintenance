@@ -1757,3 +1757,130 @@ export function generateTyrePressureCheckPDF({
   return finalizePdf(doc, `Check_Pressure_Tyre_PT_BKWA_${dateStr}.pdf`, 'Laporan Monitoring Check Pressure Ban');
 }
 
+export function generateTyrePressureMonthlyMatrixPDF({
+  monthLabel,
+  filterInfo,
+  rows,
+  stats,
+  currentUser,
+}: {
+  monthLabel: string;
+  filterInfo: string;
+  rows: Array<{
+    cnNew: string;
+    jenisUnit: string;
+    positionLabel: string;
+    prevMonthPsi: string;
+    days: string[]; // length 31
+  }>;
+  stats: {
+    totalUnits: number;
+    totalSessions: number;
+    addedAirCount: number;
+    dropCount: number;
+  };
+  currentUser: UserAccount;
+}): GeneratedPDFResult {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const nowStr = new Date().toLocaleString('id-ID', { hour12: false });
+  const safeMonth = monthLabel.replace(/[^a-zA-Z0-9_-]/g, '_');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(...MUTED_GRAY);
+  doc.text('DIVISI TYRE MANAGEMENT & WORKSHOP • QUARRY PURWOSARI', 10, 10);
+  doc.setTextColor(5, 150, 105);
+  doc.text(`TABEL CHECK PRESSURE TGL 1-31 (${monthLabel})`, 287, 10, { align: 'right' });
+
+  doc.setFontSize(14);
+  doc.setTextColor(...PRIMARY_AMBER);
+  doc.text('PT BATU KALI WELANG AMPUH (ETIKA09)', 148.5, 15.5, { align: 'center' });
+
+  doc.setFontSize(10);
+  doc.setTextColor(...DARK_SLATE);
+  doc.text(`MATRIKS MONITORING CHECK PRESSURE BAN HARIAN — ${monthLabel.toUpperCase()}`, 148.5, 20.5, { align: 'center' });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.2);
+  doc.setTextColor(...MUTED_GRAY);
+  doc.text(
+    `Standar Dingin: Depan 110-115 psi / Blkg 120-125 psi   |   Standar Operasi/Panas: Depan 125-130 psi / Blkg 138-144 psi   |   (Pengecekan utamakan Kondisi Dingin)`,
+    148.5,
+    25,
+    { align: 'center' }
+  );
+  doc.text(
+    `Filter: ${filterInfo}   |   Unit: ${stats.totalUnits}   |   Sesi: ${stats.totalSessions}   |   Tambah Angin: ${stats.addedAirCount}   |   Dicetak: ${nowStr}`,
+    148.5,
+    29,
+    { align: 'center' }
+  );
+
+  const dayHeaders = Array.from({ length: 31 }, (_, i) => String(i + 1));
+  const colStyles: Record<number, any> = {
+    0: { cellWidth: 16, fontStyle: 'bold', halign: 'left' },
+    1: { cellWidth: 31, halign: 'left' },
+    2: { cellWidth: 10, halign: 'center', fontStyle: 'bold' },
+  };
+  for (let d = 0; d < 31; d++) {
+    colStyles[3 + d] = { cellWidth: 7.05, halign: 'center' };
+  }
+
+  autoTable(doc, {
+    startY: 32,
+    head: [['Unit', 'Posisi Ban', 'Sblm', ...dayHeaders]],
+    body: rows.map((r) => [r.cnNew, r.positionLabel, r.prevMonthPsi, ...r.days]),
+    theme: 'grid',
+    headStyles: {
+      fillColor: DARK_SLATE,
+      textColor: [255, 255, 255],
+      fontSize: 5.8,
+      halign: 'center',
+      cellPadding: 0.9,
+    },
+    bodyStyles: {
+      fontSize: 5.6,
+      textColor: DARK_SLATE,
+      cellPadding: 0.85,
+      valign: 'middle',
+    },
+    columnStyles: colStyles,
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+    margin: { left: 10, right: 10 },
+  });
+
+  let finalY = (doc as any).lastAutoTable?.finalY || 140;
+  doc.setFont('helvetica', 'italic');
+  doc.setFontSize(6.5);
+  doc.setTextColor(...MUTED_GRAY);
+  doc.text('Catatan sel: Angka = PSI terukur. Tanda (*) = OK setelah penambahan angin. Tanpa tanda = OK - Pressure sesuai.', 10, finalY + 4.5);
+
+  if (finalY > 154) {
+    doc.addPage();
+    finalY = 20;
+  } else {
+    finalY += 10;
+  }
+
+  drawThreeSignatories(doc, finalY, [
+    {
+      title: 'Dibuat Oleh:',
+      name: currentUser.fullName || currentUser.username,
+      role: 'Tyreman / Administrasi',
+    },
+    {
+      title: 'Diperiksa Oleh:',
+      name: 'Supervisor Maintenance',
+      role: 'Pengawas Tyre & Unit',
+    },
+    {
+      title: 'Disetujui Oleh:',
+      name: 'Dodik Mariyadi',
+      role: 'Kabag Workshop PT BKWA',
+    },
+  ]);
+
+  return finalizePdf(doc, `Matriks_Check_Pressure_${safeMonth}_PT_BKWA.pdf`, `Matriks Check Pressure ${monthLabel}`);
+}
+
+
