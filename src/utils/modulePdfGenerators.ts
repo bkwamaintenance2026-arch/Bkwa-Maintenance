@@ -1931,13 +1931,13 @@ export function generateHmKmMonitoringMatrixPDF({
   doc.setFontSize(7.2);
   doc.setTextColor(...MUTED_GRAY);
   doc.text(
-    `Sumber: Distribusi Fuel Modul 4 (Nilai Pengisian Terakhir Harian)   |   Filter: ${filterInfo}`,
+    `HM Mon.: HM Terakhir Seluruh Modul (M1, M3, M4, M5, M7)   |   Tgl 1–31: Distribusi Fuel Modul 4   |   Filter: ${filterInfo}`,
     148.5,
     25,
     { align: 'center' }
   );
   doc.text(
-    `Total Baris: ${stats.totalUnits} Unit   |   Unit Ada Data Fuel: ${stats.unitsWithData} Unit   |   Total Transaksi Bulan Ini: ${stats.totalFuelEntries}   |   Dicetak: ${nowStr}`,
+    `Total Baris: ${stats.totalUnits} Unit   |   Unit Ada Data Fuel: ${stats.unitsWithData} Unit   |   Total Transaksi Fuel Bulan Ini: ${stats.totalFuelEntries}   |   Dicetak: ${nowStr}`,
     148.5,
     29,
     { align: 'center' }
@@ -1955,7 +1955,7 @@ export function generateHmKmMonitoringMatrixPDF({
 
   autoTable(doc, {
     startY: 32,
-    head: [['No Unit', 'Jenis Alat', 'HM Akhir', ...dayHeaders]],
+    head: [['No Unit', 'Jenis Alat', 'HM Mon.', ...dayHeaders]],
     body: rows.map((r) => [r.cnNew, r.jenis, r.latestHm, ...r.days]),
     theme: 'grid',
     headStyles: {

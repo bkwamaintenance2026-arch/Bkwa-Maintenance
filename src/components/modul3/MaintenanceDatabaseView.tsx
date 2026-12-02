@@ -277,6 +277,8 @@ export const MaintenanceDatabaseView: React.FC<MaintenanceDatabaseViewProps> = (
       {activeSubModule === 5 && (
         <HmKmMonitoringSubView
           units={units}
+          breakdowns={breakdowns}
+          p2hRecords={p2hRecords}
           currentUser={currentUser}
         />
       )}
