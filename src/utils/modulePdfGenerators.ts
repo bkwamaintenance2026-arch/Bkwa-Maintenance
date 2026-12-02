@@ -1883,4 +1883,127 @@ export function generateTyrePressureMonthlyMatrixPDF({
   return finalizePdf(doc, `Matriks_Check_Pressure_${safeMonth}_PT_BKWA.pdf`, `Matriks Check Pressure ${monthLabel}`);
 }
 
+// ============================================================================
+// 11. MODUL 3: Tab 5 - Matriks Monitoring HM/KM Harian (Tgl 1-31)
+// ============================================================================
+export function generateHmKmMonitoringMatrixPDF({
+  monthLabel,
+  filterInfo,
+  rows,
+  stats,
+  currentUser,
+}: {
+  monthLabel: string;
+  filterInfo: string;
+  rows: Array<{
+    cnNew: string;
+    jenis: string;
+    latestHm: string;
+    days: string[]; // length 31
+  }>;
+  stats: {
+    totalUnits: number;
+    unitsWithData: number;
+    totalFuelEntries: number;
+  };
+  currentUser: UserAccount;
+}): GeneratedPDFResult {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const nowStr = new Date().toLocaleString('id-ID', { hour12: false });
+  const safeMonth = monthLabel.replace(/[^a-zA-Z0-9_-]/g, '_');
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(...MUTED_GRAY);
+  doc.text('DIVISI ALAT BERAT & PERAWATAN ARMADA (MAINTENANCE)', 10, 10);
+  doc.setTextColor(180, 83, 9);
+  doc.text(`MODUL 3 — MONITORING HM/KM (${monthLabel.toUpperCase()})`, 287, 10, { align: 'right' });
+
+  doc.setFontSize(14);
+  doc.setTextColor(...PRIMARY_AMBER);
+  doc.text('PT BATU KALI WELANG AMPUH (ETIKA09)', 148.5, 15.5, { align: 'center' });
+
+  doc.setFontSize(10);
+  doc.setTextColor(...DARK_SLATE);
+  doc.text(`MATRIKS MONITORING PERGERAKAN HM/KM UNIT HARIAN — ${monthLabel.toUpperCase()}`, 148.5, 20.5, { align: 'center' });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.2);
+  doc.setTextColor(...MUTED_GRAY);
+  doc.text(
+    `Sumber: Distribusi Fuel Modul 4 (Nilai Pengisian Terakhir Harian)   |   Filter: ${filterInfo}`,
+    148.5,
+    25,
+    { align: 'center' }
+  );
+  doc.text(
+    `Total Baris: ${stats.totalUnits} Unit   |   Unit Ada Data Fuel: ${stats.unitsWithData} Unit   |   Total Transaksi Bulan Ini: ${stats.totalFuelEntries}   |   Dicetak: ${nowStr}`,
+    148.5,
+    29,
+    { align: 'center' }
+  );
+
+  const dayHeaders = Array.from({ length: 31 }, (_, i) => String(i + 1));
+  const colStyles: Record<number, any> = {
+    0: { cellWidth: 18, fontStyle: 'bold', halign: 'left' },
+    1: { cellWidth: 25, halign: 'left' },
+    2: { cellWidth: 16, halign: 'right', fontStyle: 'bold' },
+  };
+  for (let d = 0; d < 31; d++) {
+    colStyles[3 + d] = { cellWidth: 7.0, halign: 'right' };
+  }
+
+  autoTable(doc, {
+    startY: 32,
+    head: [['No Unit', 'Jenis Alat', 'HM Akhir', ...dayHeaders]],
+    body: rows.map((r) => [r.cnNew, r.jenis, r.latestHm, ...r.days]),
+    theme: 'grid',
+    headStyles: {
+      fillColor: DARK_SLATE,
+      textColor: [255, 255, 255],
+      fontSize: 5.5,
+      halign: 'center',
+      cellPadding: 0.9,
+    },
+    bodyStyles: {
+      fontSize: 5.2,
+      textColor: DARK_SLATE,
+      cellPadding: 0.85,
+      valign: 'middle',
+    },
+    columnStyles: colStyles,
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+    margin: { left: 10, right: 10 },
+  });
+
+  let finalY = (doc as any).lastAutoTable?.finalY || 140;
+  if (finalY > 154) {
+    doc.addPage();
+    finalY = 20;
+  } else {
+    finalY += 10;
+  }
+
+  drawThreeSignatories(doc, finalY, [
+    {
+      title: 'Dibuat Oleh:',
+      name: currentUser.fullName || currentUser.username,
+      role: 'Planner / Admin Maintenance',
+    },
+    {
+      title: 'Diperiksa Oleh:',
+      name: 'Supervisor Maintenance',
+      role: 'Pengawas Workshop',
+    },
+    {
+      title: 'Disetujui Oleh:',
+      name: 'Dodik Mariyadi',
+      role: 'Kabag Workshop PT BKWA',
+    },
+  ]);
+
+  return finalizePdf(doc, `Monitoring_HM_KM_${safeMonth}_PT_BKWA.pdf`, `Monitoring HM/KM ${monthLabel}`);
+}
+
+
 

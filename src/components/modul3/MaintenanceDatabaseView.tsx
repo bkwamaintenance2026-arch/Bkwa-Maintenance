@@ -14,7 +14,8 @@ import { InputBreakdownSubView } from './InputBreakdownSubView';
 import { DashboardMaintenanceSubView } from './DashboardMaintenanceSubView';
 import { DetailBreakdownHistorySubView } from './DetailBreakdownHistorySubView';
 import { ActiveBreakdownMonitoringSubView } from './ActiveBreakdownMonitoringSubView';
-import { Wrench, BarChart3, ArrowLeft, History, Clock } from 'lucide-react';
+import { HmKmMonitoringSubView } from './HmKmMonitoringSubView';
+import { Wrench, BarChart3, ArrowLeft, History, Clock, Gauge } from 'lucide-react';
 
 interface MaintenanceDatabaseViewProps {
   units: AssetUnit[];
@@ -68,12 +69,13 @@ export const MaintenanceDatabaseView: React.FC<MaintenanceDatabaseViewProps> = (
   onBackToMainMenu,
   onNavigateToP2H,
 }) => {
-  // 4 Menu Utama Sederhana Sesuai Permintaan User:
+  // 5 Menu Utama Sederhana Sesuai Permintaan User:
   // 1 = Input BD
   // 2 = Dashboard Maintenance (Terpadu: Monitoring & Update Bertingkat + Print Preview)
   // 3 = History Breakdown (Detail Breakdown & History Part)
   // 4 = Pareto Analisis PA & MTBF
-  const [activeSubModule, setActiveSubModule] = useState<1 | 2 | 3 | 4>(2);
+  // 5 = HM/KM Monitoring (Matriks Tanggal 1-31 dari Distribusi Fuel Modul 4)
+  const [activeSubModule, setActiveSubModule] = useState<1 | 2 | 3 | 4 | 5>(2);
 
   // Target record ID yang dipilih dari Input BD / History untuk dibuka & diexpand langsung di Dashboard Maintenance
   const [selectedBreakdownIdForUpdate, setSelectedBreakdownIdForUpdate] = useState<string | null>(null);
@@ -130,11 +132,11 @@ export const MaintenanceDatabaseView: React.FC<MaintenanceDatabaseViewProps> = (
             </h1>
           </div>
           <p className="text-xs text-stone-400 mt-1">
-            PT BATU KALI WELANG AMPUH (ETIKA09) • Database Maintenance: Input BD, Monitoring &amp; Update Bertingkat, History Breakdown, dan Analisis PA &amp; MTBF.
+            PT BATU KALI WELANG AMPUH (ETIKA09) • Database Maintenance: Input BD, Monitoring &amp; Update Bertingkat, History Breakdown, Analisis PA &amp; MTBF, dan HM/KM Monitoring.
           </p>
         </div>
 
-        {/* 4 Sub Module Navigation Tabs */}
+        {/* 5 Sub Module Navigation Tabs */}
         <div className="flex flex-wrap items-center gap-1.5 bg-stone-950/80 p-1.5 rounded-2xl border border-stone-800 self-start md:self-auto">
           {/* Sub Modul 1: Input BD */}
           <button
@@ -197,7 +199,7 @@ export const MaintenanceDatabaseView: React.FC<MaintenanceDatabaseViewProps> = (
             id="tab-submodul-4"
             type="button"
             onClick={() => setActiveSubModule(4)}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition ${
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap ${
               activeSubModule === 4
                 ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/20'
                 : 'text-stone-400 hover:text-stone-200 hover:bg-stone-800/60'
@@ -205,6 +207,21 @@ export const MaintenanceDatabaseView: React.FC<MaintenanceDatabaseViewProps> = (
           >
             <BarChart3 className="w-3.5 h-3.5" />
             <span>4. Pareto Analisis PA &amp; MTBF</span>
+          </button>
+
+          {/* Sub Modul 5: HM/KM Monitoring */}
+          <button
+            id="tab-submodul-5"
+            type="button"
+            onClick={() => setActiveSubModule(5)}
+            className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap ${
+              activeSubModule === 5
+                ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/20'
+                : 'text-stone-400 hover:text-stone-200 hover:bg-stone-800/60'
+            }`}
+          >
+            <Gauge className="w-3.5 h-3.5" />
+            <span>5. HM/KM Monitoring</span>
           </button>
         </div>
       </div>
@@ -254,6 +271,13 @@ export const MaintenanceDatabaseView: React.FC<MaintenanceDatabaseViewProps> = (
           currentUser={currentUser}
           onBackToMainMenu={onBackToMainMenu}
           onOpenLaporanHarian={() => setActiveSubModule(2)}
+        />
+      )}
+
+      {activeSubModule === 5 && (
+        <HmKmMonitoringSubView
+          units={units}
+          currentUser={currentUser}
         />
       )}
     </div>
