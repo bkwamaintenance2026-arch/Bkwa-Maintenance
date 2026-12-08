@@ -14,6 +14,11 @@ import {
   UserAccount,
 } from '../types';
 import { EmployeeAnnualPerformance } from './holidayAndPerformance';
+import {
+  BottleneckUpdateRecordRef,
+  BreakdownWithComputed,
+  MaintenanceAnalyticsResult,
+} from './maintenanceAnalytics';
 import { GeneratedPDFResult } from './pdfGenerator';
 
 const PRIMARY_AMBER: [number, number, number] = [180, 83, 9];
@@ -331,44 +336,15 @@ export function generateSuratPerintahLemburPDF({
 }
 
 // ============================================================================
-// 3. MODUL 3: Dashboard Maintenance & Physical Availability (PA)
+// 3. MODUL 3: Dashboard Maintenance, PA, MTBF, MTTR & Top 10 Pareto/Bottleneck
 // ============================================================================
 export function generateDashboardMaintenancePDF({
-  filterStartDate,
-  filterEndDate,
-  filterBulan,
-  filterTahun,
-  paStats,
-  unitPaList,
-  paretoComponentData,
-  rusakByJenisData,
-  filteredBreakdowns,
-  unitsCount,
+  analytics,
+  filterSummaryLabel,
   currentUser,
 }: {
-  filterStartDate: string;
-  filterEndDate: string;
-  filterBulan: string;
-  filterTahun: string;
-  paStats: {
-    paPercentage: string;
-    totalDowntimeHours: number;
-    availableHours: number;
-    standardCalendarHours: number;
-  };
-  unitPaList: Array<{
-    cn: string;
-    nama: string;
-    jenis: string;
-    breakdownCount: number;
-    downtimeHours: number;
-    pa: string;
-    isBreakdownNow: boolean;
-  }>;
-  paretoComponentData: Array<{ component: string; count: number; percentage: string }>;
-  rusakByJenisData: Array<{ jenis: string; count: number }>;
-  filteredBreakdowns: BreakdownRecord[];
-  unitsCount: number;
+  analytics: MaintenanceAnalyticsResult;
+  filterSummaryLabel: string;
   currentUser?: UserAccount | null;
 }): GeneratedPDFResult {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
@@ -381,7 +357,7 @@ export function generateDashboardMaintenancePDF({
   doc.setTextColor(...MUTED_GRAY);
   doc.text('DIVISI ALAT BERAT & PERAWATAN ARMADA (MAINTENANCE)', 14, 11);
   doc.setTextColor(190, 18, 60);
-  doc.text('LAPORAN DASHBOARD MAINTENANCE', 283, 11, { align: 'right' });
+  doc.text('PARETO & ANALISIS PA / MTBF / MTTR (TOP 10)', 283, 11, { align: 'right' });
 
   doc.setFontSize(15);
   doc.setTextColor(...PRIMARY_AMBER);
@@ -389,13 +365,13 @@ export function generateDashboardMaintenancePDF({
 
   doc.setFontSize(11);
   doc.setTextColor(...DARK_SLATE);
-  doc.text('LAPORAN EKSEKUTIF PHYSICAL AVAILABILITY (PA) & ANALISIS BREAKDOWN', 148.5, 22.5, { align: 'center' });
+  doc.text('LAPORAN EKSEKUTIF PA, MTBF, MTTR, BOTTLENECK & PARETO TOP 10', 148.5, 22.5, { align: 'center' });
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(7.8);
+  doc.setFontSize(7.5);
   doc.setTextColor(...MUTED_GRAY);
   doc.text(
-    `Periode: ${filterStartDate || 'Awal'} s/d ${filterEndDate || 'Kini'} (Bln: ${filterBulan || 'Semua'}, Thn: ${filterTahun || 'Semua'})   |   Dicetak: ${nowStr}   |   Oleh: ${exporterName}`,
+    `${filterSummaryLabel}   |   ${analytics.workingDaysCount} Hari Kerja Sen-Jum (${analytics.holidayWeekdaysCount} Tgl Merah) × 8 Jam   |   Dicetak: ${nowStr}`,
     148.5,
     27.5,
     { align: 'center' }
@@ -404,106 +380,183 @@ export function generateDashboardMaintenancePDF({
   doc.line(14, 30, 283, 30);
 
   const cards = [
-    { label: 'RATA-RATA PA ARMADA', val: `${paStats.paPercentage}%` },
-    { label: 'TOTAL DOWNTIME', val: `${paStats.totalDowntimeHours} Jam` },
-    { label: 'TOTAL ARMADA', val: `${unitsCount} Unit` },
-    { label: 'INSIDEN BREAKDOWN', val: `${filteredBreakdowns.length} Kasus` },
+    {
+      label: 'PA FLEET (SEN-JUM 8 JAM)',
+      val: `${analytics.paPercentage}%`,
+      sub: `${analytics.totalOperatingHours} / ${analytics.totalWorkingHours} Jam`,
+    },
+    {
+      label: 'MTBF (JAM OP / NOTIF)',
+      val: analytics.uniqueNotifCount > 0 ? `${analytics.mtbfHours} Jam` : `${analytics.totalOperatingHours} Jam`,
+      sub: `${analytics.uniqueNotifCount} No Notifikasi`,
+    },
+    {
+      label: 'MTTR (OPERASI VS BD)',
+      val: `${analytics.mttrOperatingPct}% Op`,
+      sub: `Op ${analytics.mttrOperatingPct}% | BD ${analytics.totalBreakdownHours}j`,
+    },
+    {
+      label: 'STATUS UNIT (LIMIT=READY)',
+      val: `${analytics.readyUnitsCount} Ready`,
+      sub: `${analytics.breakdownUnitsCount} BD | ${analytics.limitOperasiUnitsCount} Limit Ops`,
+    },
   ];
   cards.forEach((c, idx) => {
     const x = 14 + idx * 68;
     doc.setFillColor(248, 250, 252);
     doc.setDrawColor(203, 213, 225);
-    doc.roundedRect(x, 32.5, 64, 11, 1.5, 1.5, 'FD');
+    doc.roundedRect(x, 32.5, 64, 13.5, 1.5, 1.5, 'FD');
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(6.5);
+    doc.setFontSize(6);
     doc.setTextColor(...MUTED_GRAY);
-    doc.text(c.label, x + 32, 36.5, { align: 'center' });
+    doc.text(c.label, x + 32, 36.2, { align: 'center' });
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(9.5);
     doc.setTextColor(...DARK_SLATE);
-    doc.text(c.val, x + 32, 41.5, { align: 'center' });
+    doc.text(c.val, x + 32, 40.7, { align: 'center' });
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(6.2);
+    doc.setTextColor(...PRIMARY_AMBER);
+    doc.text(c.sub, x + 32, 44.3, { align: 'center' });
   });
 
-  // Tabel 1: PA per Unit
+  // Tabel 1: Top 10 PA per Unit
   autoTable(doc, {
-    startY: 46,
-    head: [['No', 'CN New', 'Nama Alat', 'Jenis', 'Frekuensi BD', 'Downtime (Jam)', 'PA (%)', 'Status Saat Ini']],
-    body: unitPaList.map((u, idx) => [
+    startY: 48.5,
+    head: [['Top', 'No Unit', 'Nama Alat', 'Jenis', 'Notif', 'Jam Kerja', 'Jam Operasi', 'Breakdown', 'PA (%)', 'Status Efektif']],
+    body: analytics.top10UnitPa.map((u, idx) => [
       String(idx + 1),
       u.cn,
       u.nama || '-',
       u.jenis || '-',
-      `${u.breakdownCount} Kali`,
-      `${u.downtimeHours} Jam`,
+      `${u.breakdownCount}x`,
+      `${u.workingHours} j`,
+      `${u.operatingHours} j`,
+      `${u.downtimeHours} j`,
       `${u.pa}%`,
-      u.isBreakdownNow ? 'BREAKDOWN' : 'OPERASI / READY',
+      u.isBreakdownNow ? 'BREAKDOWN' : u.isLimitOperasi ? 'READY (LIMIT OPS)' : 'READY',
     ]),
     theme: 'grid',
-    headStyles: { fillColor: DARK_SLATE, textColor: [255, 255, 255], fontSize: 7.2, halign: 'center' },
-    bodyStyles: { fontSize: 7, textColor: DARK_SLATE, cellPadding: 1.5 },
+    headStyles: { fillColor: DARK_SLATE, textColor: [255, 255, 255], fontSize: 7, halign: 'center' },
+    bodyStyles: { fontSize: 6.8, textColor: DARK_SLATE, cellPadding: 1.4 },
     columnStyles: {
-      0: { halign: 'center', cellWidth: 9 },
-      1: { fontStyle: 'bold', textColor: PRIMARY_AMBER, cellWidth: 24 },
-      4: { halign: 'center', cellWidth: 22 },
-      5: { halign: 'right', cellWidth: 24 },
-      6: { halign: 'center', fontStyle: 'bold', cellWidth: 18 },
-      7: { halign: 'center', fontStyle: 'bold', cellWidth: 32 },
+      0: { halign: 'center', cellWidth: 10 },
+      1: { fontStyle: 'bold', textColor: PRIMARY_AMBER, cellWidth: 23 },
+      4: { halign: 'center', cellWidth: 14 },
+      5: { halign: 'right', cellWidth: 19 },
+      6: { halign: 'right', cellWidth: 21 },
+      7: { halign: 'right', cellWidth: 20 },
+      8: { halign: 'center', fontStyle: 'bold', cellWidth: 16 },
+      9: { halign: 'center', fontStyle: 'bold', cellWidth: 32 },
     },
     alternateRowStyles: { fillColor: [248, 250, 252] },
     margin: { left: 14, right: 14 },
   });
 
-  // Tabel 2: Pareto Komponen & Jenis
-  let nextY = ((doc as any).lastAutoTable?.finalY || 90) + 6;
-  if (paretoComponentData.length > 0 || rusakByJenisData.length > 0) {
+  // Tabel 2: Top 10 Pareto Komponen & Top 10 Bottleneck Riwayat Update
+  let nextY = ((doc as any).lastAutoTable?.finalY || 95) + 6;
+  if (analytics.top10ParetoComponent.length > 0 || analytics.top10BottleneckProgress.length > 0) {
     autoTable(doc, {
       startY: nextY,
-      head: [['Pareto Komponen Rusak', 'Jumlah Kasus', 'Persentase (%)']],
-      body: paretoComponentData.map((p) => [p.component, `${p.count} Kasus`, `${p.percentage}%`]),
+      head: [['Top 10 Komponen Rusak', 'Kasus', 'Jam BD', '%']],
+      body: analytics.top10ParetoComponent.map((p) => [
+        p.component,
+        `${p.count}`,
+        `${p.totalHours} j`,
+        `${p.percentage}%`,
+      ]),
       theme: 'grid',
-      headStyles: { fillColor: [180, 83, 9], textColor: [255, 255, 255], fontSize: 7.2, halign: 'center' },
-      bodyStyles: { fontSize: 7, textColor: DARK_SLATE, cellPadding: 1.5 },
-      columnStyles: { 1: { halign: 'center', cellWidth: 35 }, 2: { halign: 'center', cellWidth: 35 } },
+      headStyles: { fillColor: [180, 83, 9], textColor: [255, 255, 255], fontSize: 7, halign: 'center' },
+      bodyStyles: { fontSize: 6.8, textColor: DARK_SLATE, cellPadding: 1.4 },
+      columnStyles: {
+        1: { halign: 'center', cellWidth: 18 },
+        2: { halign: 'right', cellWidth: 20 },
+        3: { halign: 'center', cellWidth: 18 },
+      },
       margin: { left: 14, right: 152 },
     });
     const paretoEndY = (doc as any).lastAutoTable?.finalY || nextY;
 
     autoTable(doc, {
       startY: nextY,
-      head: [['Jenis Alat', 'Jumlah Insiden Kerusakan']],
-      body: rusakByJenisData.map((j) => [j.jenis, `${j.count} Kasus`]),
+      head: [['Top 10 Bottleneck (Riwayat Update)', 'Frekuensi', 'Porsi (%)']],
+      body: analytics.top10BottleneckProgress.map((b) => [
+        b.progress,
+        `${b.count} Kali`,
+        `${b.percentage}%`,
+      ]),
       theme: 'grid',
-      headStyles: { fillColor: [37, 99, 235], textColor: [255, 255, 255], fontSize: 7.2, halign: 'center' },
-      bodyStyles: { fontSize: 7, textColor: DARK_SLATE, cellPadding: 1.5 },
-      columnStyles: { 1: { halign: 'center', cellWidth: 40 } },
+      headStyles: { fillColor: [190, 18, 60], textColor: [255, 255, 255], fontSize: 7, halign: 'center' },
+      bodyStyles: { fontSize: 6.8, textColor: DARK_SLATE, cellPadding: 1.4 },
+      columnStyles: {
+        1: { halign: 'center', cellWidth: 28 },
+        2: { halign: 'center', cellWidth: 24 },
+      },
       margin: { left: 154, right: 14 },
     });
     nextY = Math.max(paretoEndY, (doc as any).lastAutoTable?.finalY || nextY) + 6;
   }
 
-  // Tabel 3: Detail Breakdown Terfilter
-  if (filteredBreakdowns.length > 0) {
+  // Tabel 3: Top 10 Jenis & Top 10 No Unit Sering Breakdown
+  if (analytics.top10RusakByJenis.length > 0 || analytics.top10RusakByNoUnit.length > 0) {
     autoTable(doc, {
       startY: nextY,
-      head: [['No', 'No MO / Notif', 'Tanggal', 'No Unit', 'Nama Alat', 'Komponen', 'Status', 'Progress', 'PIC']],
-      body: filteredBreakdowns.map((b, i) => [
-        String(i + 1),
-        b.noMaintenanceOrder || b.noNotifikasi || '-',
-        `${b.tanggal} ${b.jamBreakdown || ''}`.trim(),
-        b.noUnit,
-        b.namaAlat || '-',
-        b.component || '-',
-        b.statusUnit || '-',
-        b.progress || '-',
-        [b.pic1, b.pic2, b.pic3].filter(Boolean).join(', ') || '-',
+      head: [['Top 10 Jenis Unit', 'Kasus', 'Total Jam BD']],
+      body: analytics.top10RusakByJenis.map((j) => [j.jenis, `${j.count} Kali`, `${j.totalHours} Jam`]),
+      theme: 'grid',
+      headStyles: { fillColor: [37, 99, 235], textColor: [255, 255, 255], fontSize: 7, halign: 'center' },
+      bodyStyles: { fontSize: 6.8, textColor: DARK_SLATE, cellPadding: 1.4 },
+      columnStyles: { 1: { halign: 'center', cellWidth: 24 }, 2: { halign: 'right', cellWidth: 26 } },
+      margin: { left: 14, right: 152 },
+    });
+    const jenisEndY = (doc as any).lastAutoTable?.finalY || nextY;
+
+    autoTable(doc, {
+      startY: nextY,
+      head: [['Top 10 No Unit Sering BD', 'Jenis', 'Frekuensi', 'Jam BD']],
+      body: analytics.top10RusakByNoUnit.map((u) => [
+        u.noUnit,
+        u.jenis,
+        `${u.count} Kali`,
+        `${u.totalHours} j`,
       ]),
       theme: 'grid',
-      headStyles: { fillColor: DARK_SLATE, textColor: [255, 255, 255], fontSize: 7.2, halign: 'center' },
-      bodyStyles: { fontSize: 6.8, textColor: DARK_SLATE, cellPadding: 1.5 },
+      headStyles: { fillColor: [109, 40, 217], textColor: [255, 255, 255], fontSize: 7, halign: 'center' },
+      bodyStyles: { fontSize: 6.8, textColor: DARK_SLATE, cellPadding: 1.4 },
+      columnStyles: {
+        0: { fontStyle: 'bold', cellWidth: 26 },
+        2: { halign: 'center', cellWidth: 22 },
+        3: { halign: 'right', cellWidth: 20 },
+      },
+      margin: { left: 154, right: 14 },
+    });
+    nextY = Math.max(jenisEndY, (doc as any).lastAutoTable?.finalY || nextY) + 6;
+  }
+
+  // Tabel 4: Detail Breakdown Terfilter
+  if (analytics.filteredBreakdowns.length > 0) {
+    autoTable(doc, {
+      startY: nextY,
+      head: [['No', 'No Notif', 'Tanggal', 'No Unit', 'Jenis', 'Komponen', 'Durasi BD', 'Status Efektif', 'Progress Terkini']],
+      body: analytics.filteredBreakdowns.map((b, i) => [
+        String(i + 1),
+        b.noNotifikasi || b.noMaintenanceOrder || '-',
+        `${b.tanggal} ${b.jamBreakdown || ''}`.trim(),
+        b.noUnit,
+        b.jenis || '-',
+        b.component || '-',
+        `${b.periodBreakdownHours} Jam`,
+        b.isLimitOperasi ? 'READY (LIMIT OPS)' : b.isReadyEquivalent ? 'READY' : 'BREAKDOWN',
+        b.progress || '-',
+      ]),
+      theme: 'grid',
+      headStyles: { fillColor: DARK_SLATE, textColor: [255, 255, 255], fontSize: 7, halign: 'center' },
+      bodyStyles: { fontSize: 6.6, textColor: DARK_SLATE, cellPadding: 1.4 },
       columnStyles: {
         0: { halign: 'center', cellWidth: 9 },
-        1: { fontStyle: 'bold', textColor: PRIMARY_AMBER, cellWidth: 26 },
+        1: { fontStyle: 'bold', textColor: PRIMARY_AMBER, cellWidth: 22 },
         3: { fontStyle: 'bold', cellWidth: 22 },
+        6: { halign: 'right', cellWidth: 20 },
       },
       alternateRowStyles: { fillColor: [248, 250, 252] },
       margin: { left: 14, right: 14 },
@@ -524,7 +577,7 @@ export function generateDashboardMaintenancePDF({
     { title: 'Disetujui Oleh:', name: 'Dodik Mariyadi', role: 'Kabag Workshop PT BKWA' },
   ]);
 
-  return finalizePdf(doc, `Laporan_Dashboard_Maintenance_PT_BKWA_${dateStr}.pdf`, 'Dashboard Maintenance & Physical Availability');
+  return finalizePdf(doc, `Laporan_Pareto_Analisis_Maintenance_PT_BKWA_${dateStr}.pdf`, 'Pareto Analisis PA, MTBF, MTTR & Bottleneck');
 }
 
 // ============================================================================
@@ -2401,6 +2454,155 @@ export function generateEmployeeEvaluationCardPDF({
   return finalizePdf(doc, `Evaluasi_Tahunan_${safeName}_${employee.year}.pdf`, `Evaluasi ${mp.nama || ''} (${employee.year})`);
 }
 
+// ============================================================================
+// 11. MODUL 3: Cetak Detail Drill-Down Hasil Pareto, PA, MTBF, MTTR & Bottleneck
+// ============================================================================
+export function generateMaintenanceDrilldownPDF({
+  title,
+  subtitle,
+  filterContextLabel,
+  summaryMetrics,
+  mode,
+  breakdownRecords,
+  bottleneckEntries,
+  currentUser,
+}: {
+  title: string;
+  subtitle: string;
+  filterContextLabel: string;
+  summaryMetrics: Array<{ label: string; value: string }>;
+  mode: 'BREAKDOWN' | 'BOTTLENECK';
+  breakdownRecords: BreakdownWithComputed[];
+  bottleneckEntries: BottleneckUpdateRecordRef[];
+  currentUser?: UserAccount | null;
+}): GeneratedPDFResult {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const nowStr = new Date().toLocaleString('id-ID', { hour12: false });
+  const dateStr = new Date().toISOString().split('T')[0];
+  const exporterName = currentUser?.fullName || currentUser?.username || 'Admin Workshop';
+  const safeSlug = title.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_|_$/g, '').slice(0, 40) || 'Detail';
 
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(9);
+  doc.setTextColor(...MUTED_GRAY);
+  doc.text('PT BATU KALI WELANG AMPUH (ETIKA09) • DIVISI MAINTENANCE', 14, 11);
+  doc.setTextColor(...PRIMARY_AMBER);
+  doc.text('DETAIL HASIL ANALISIS & PARETO', 283, 11, { align: 'right' });
 
+  doc.setFontSize(13.5);
+  doc.setTextColor(...DARK_SLATE);
+  doc.text(title.toUpperCase(), 148.5, 17.5, { align: 'center' });
 
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.2);
+  doc.setTextColor(...MUTED_GRAY);
+  doc.text(`${subtitle}   •   ${filterContextLabel}`, 148.5, 22.8, { align: 'center' });
+  doc.setFontSize(7.2);
+  doc.text(`Dicetak: ${nowStr}   |   Oleh: ${exporterName}`, 148.5, 27.2, { align: 'center' });
+  doc.setDrawColor(203, 213, 225);
+  doc.line(14, 30, 283, 30);
+
+  const metricsToDraw = summaryMetrics.slice(0, 4);
+  if (metricsToDraw.length > 0) {
+    const gap = 4;
+    const totalW = 269;
+    const cardW = (totalW - gap * (metricsToDraw.length - 1)) / metricsToDraw.length;
+    metricsToDraw.forEach((m, idx) => {
+      const x = 14 + idx * (cardW + gap);
+      doc.setFillColor(248, 250, 252);
+      doc.setDrawColor(203, 213, 225);
+      doc.roundedRect(x, 32.5, cardW, 11, 1.5, 1.5, 'FD');
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(6.2);
+      doc.setTextColor(...MUTED_GRAY);
+      doc.text(m.label.toUpperCase(), x + cardW / 2, 36.2, { align: 'center' });
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(9.2);
+      doc.setTextColor(...DARK_SLATE);
+      doc.text(m.value, x + cardW / 2, 41.2, { align: 'center' });
+    });
+  }
+
+  const startY = metricsToDraw.length > 0 ? 46.5 : 34;
+
+  if (mode === 'BOTTLENECK') {
+    autoTable(doc, {
+      startY,
+      head: [['No', 'No Notif', 'Tgl BD', 'Tgl Update', 'No Unit', 'Nama Alat', 'Jenis', 'Progress Update', 'Status Unit', 'Detail / Catatan', 'Diupdate Oleh']],
+      body: bottleneckEntries.length > 0
+        ? bottleneckEntries.map((e, i) => [
+            String(i + 1),
+            e.noNotifikasi || '-',
+            e.tanggal || '-',
+            e.updateDate || '-',
+            e.noUnit || '-',
+            e.namaAlat || '-',
+            e.jenis || '-',
+            e.progress || '-',
+            e.statusUnitEfektif === 'LIMIT OPERASI' ? 'READY (LIMIT OPS)' : e.statusUnitEfektif || '-',
+            e.detailKerusakan || '-',
+            e.updatedBy || '-',
+          ])
+        : [['-', '-', '-', '-', '-', 'Tidak ada entri riwayat update pada filter ini.', '-', '-', '-', '-', '-']],
+      theme: 'grid',
+      headStyles: { fillColor: DARK_SLATE, textColor: [255, 255, 255], fontSize: 6.8, halign: 'center' },
+      bodyStyles: { fontSize: 6.5, textColor: DARK_SLATE, cellPadding: 1.4 },
+      columnStyles: {
+        0: { halign: 'center', cellWidth: 8 },
+        1: { fontStyle: 'bold', textColor: PRIMARY_AMBER, cellWidth: 20 },
+        4: { fontStyle: 'bold', cellWidth: 20 },
+        7: { fontStyle: 'bold', cellWidth: 28 },
+      },
+      alternateRowStyles: { fillColor: [248, 250, 252] },
+      margin: { left: 14, right: 14 },
+    });
+  } else {
+    autoTable(doc, {
+      startY,
+      head: [['No', 'No Notif', 'Tgl BD', 'No Unit', 'Nama Alat', 'Jenis', 'Komponen', 'Durasi BD', 'Status Efektif', 'Progress Terkini', 'Detail Problem / Kerusakan']],
+      body: breakdownRecords.length > 0
+        ? breakdownRecords.map((b, i) => [
+            String(i + 1),
+            b.noNotifikasi || b.noMaintenanceOrder || '-',
+            `${b.tanggal} ${b.jamBreakdown || ''}`.trim(),
+            b.noUnit || '-',
+            b.namaAlat || b.noLama || '-',
+            b.jenis || '-',
+            b.component || '-',
+            `${b.periodBreakdownHours} Jam`,
+            b.isLimitOperasi ? 'READY (LIMIT OPS)' : b.isReadyEquivalent ? 'READY' : 'BREAKDOWN',
+            b.progress || '-',
+            b.detailKerusakan || b.detailProblem || '-',
+          ])
+        : [['-', '-', '-', '-', '-', 'Tidak ada data breakdown pada kategori ini.', '-', '-', '-', '-', '-']],
+      theme: 'grid',
+      headStyles: { fillColor: DARK_SLATE, textColor: [255, 255, 255], fontSize: 6.8, halign: 'center' },
+      bodyStyles: { fontSize: 6.5, textColor: DARK_SLATE, cellPadding: 1.4 },
+      columnStyles: {
+        0: { halign: 'center', cellWidth: 8 },
+        1: { fontStyle: 'bold', textColor: PRIMARY_AMBER, cellWidth: 20 },
+        3: { fontStyle: 'bold', cellWidth: 20 },
+        7: { halign: 'right', fontStyle: 'bold', cellWidth: 18 },
+        8: { halign: 'center', fontStyle: 'bold', cellWidth: 28 },
+      },
+      alternateRowStyles: { fillColor: [248, 250, 252] },
+      margin: { left: 14, right: 14 },
+    });
+  }
+
+  let finalY = (doc as any).lastAutoTable?.finalY || 140;
+  if (finalY > 158) {
+    doc.addPage();
+    finalY = 22;
+  } else {
+    finalY += 10;
+  }
+
+  drawThreeSignatories(doc, finalY, [
+    { title: 'Dibuat Oleh:', name: exporterName, role: 'Administrasi Workshop' },
+    { title: 'Diperiksa Oleh:', name: 'Staff Administrasi', role: 'Administrasi Workshop' },
+    { title: 'Disetujui Oleh:', name: 'Dodik Mariyadi', role: 'Kabag Workshop PT BKWA' },
+  ]);
+
+  return finalizePdf(doc, `Detail_${safeSlug}_PT_BKWA_${dateStr}.pdf`, `Detail Analisis: ${title}`);
+}
