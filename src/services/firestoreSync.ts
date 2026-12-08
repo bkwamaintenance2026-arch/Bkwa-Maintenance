@@ -6,6 +6,7 @@ import {
   onSnapshot, 
   writeBatch, 
   getDocs,
+  getDoc,
   serverTimestamp 
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './firebase';
@@ -914,6 +915,17 @@ export async function downloadAllFirestoreDataToLocal(): Promise<{
     await pullCollection('master_parts', 'bkwa_master_parts_v1', 'master_parts');
     await pullCollection('rpl_packages', 'bkwa_rpl_packages_v1', 'rpl_packages');
 
+    // 11. Settings: Kalender Tanggal Merah (Modul 2)
+    try {
+      const holidaySnap = await getDoc(doc(db, 'settings', 'national_holidays_config'));
+      if (holidaySnap.exists()) {
+        const data = holidaySnap.data();
+        localStorage.setItem('bkwa_holiday_calendar_v1', JSON.stringify(data));
+      }
+    } catch (e) {
+      console.warn('Gagal menarik settings/national_holidays_config:', e);
+    }
+
     updateStatus({
       connected: true,
       isSyncing: false,
@@ -1103,6 +1115,26 @@ export function setupRealtimeFirestoreListeners(onUpdateCallback?: (collection: 
   // 10. Modul 8: Master Part & Material Katalog + RPL Packages
   attachListener('master_parts', 'bkwa_master_parts_v1', 'master_parts');
   attachListener('rpl_packages', 'bkwa_rpl_packages_v1', 'rpl_packages');
+
+  // 11. Settings: Kalender Tanggal Merah Modul 2
+  try {
+    const holidayUnsub = onSnapshot(
+      doc(db, 'settings', 'national_holidays_config'),
+      (docSnap) => {
+        if (docSnap.exists()) {
+          localStorage.setItem('bkwa_holiday_calendar_v1', JSON.stringify(docSnap.data()));
+          if (onUpdateCallback) onUpdateCallback('settings');
+          window.dispatchEvent(new CustomEvent('bkwa-firestore-synced', { detail: { collection: 'settings' } }));
+        }
+      },
+      (err) => {
+        console.warn('Firestore listener notice pada [settings/national_holidays_config]:', err);
+      }
+    );
+    unsubscribes.push(holidayUnsub);
+  } catch (e) {
+    console.warn('Gagal subscribe settings/national_holidays_config:', e);
+  }
 
   return () => {
     unsubscribes.forEach((unsub) => unsub());

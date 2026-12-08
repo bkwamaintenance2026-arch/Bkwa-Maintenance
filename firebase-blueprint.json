@@ -50,6 +50,8 @@
         "departemen": { "type": "string", "maxLength": 100 },
         "lokasi": { "type": "string", "maxLength": 100 },
         "noWa": { "type": "string", "maxLength": 50 },
+        "tglMasukKerja": { "type": "string", "maxLength": 50 },
+        "jatahCutiTahunan": { "type": "number" },
         "status": { "type": "string", "maxLength": 50 },
         "updatedAt": { "type": "string", "maxLength": 50 }
       },
@@ -287,6 +289,17 @@
         "updatedAt": { "type": "string", "maxLength": 50 }
       },
       "required": ["id", "tanggal", "cnNew", "hmKm", "wheelLayout", "readings"]
+    },
+    "SystemSetting": {
+      "title": "SystemSetting",
+      "description": "Konfigurasi sistem termasuk daftar tanggal merah dan hari libur nasional/perusahaan",
+      "type": "object",
+      "properties": {
+        "customHolidays": { "type": "array", "description": "Daftar tanggal merah manual tambahan" },
+        "removedPresetDates": { "type": "array", "description": "Daftar tanggal preset yang dinonaktifkan" },
+        "updatedAt": { "type": "string", "maxLength": 50 },
+        "updatedBy": { "type": "string", "maxLength": 150 }
+      }
     }
   },
   "firestore": {
@@ -349,6 +362,10 @@
     "/activity_logs/{logId}": {
       "schema": "ActivityLog",
       "description": "Dokumen audit log aktivitas"
+    },
+    "/settings/{settingId}": {
+      "schema": "SystemSetting",
+      "description": "Dokumen konfigurasi sistem (termasuk kalender tanggal merah & saldo periode)"
     },
     "/test/connection": {
       "schema": "ConnectionTest",

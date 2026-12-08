@@ -13,6 +13,7 @@ import {
   SupplyFulfillmentStatus,
   UserAccount,
 } from '../types';
+import { EmployeeAnnualPerformance } from './holidayAndPerformance';
 import { GeneratedPDFResult } from './pdfGenerator';
 
 const PRIMARY_AMBER: [number, number, number] = [180, 83, 9];
@@ -2004,6 +2005,402 @@ export function generateHmKmMonitoringMatrixPDF({
 
   return finalizePdf(doc, `Monitoring_HM_KM_${safeMonth}_PT_BKWA.pdf`, `Monitoring HM/KM ${monthLabel}`);
 }
+
+// ============================================================================
+// 12. MODUL 2: Tab 4 - Rekap Performa Kehadiran & Cuti Tim (1 Tahun)
+// ============================================================================
+export function generateManpowerPerformanceTeamPDF({
+  year,
+  filterInfo,
+  companyWorkingDays,
+  holidayCount,
+  rows,
+  currentUser,
+}: {
+  year: number;
+  filterInfo: string;
+  companyWorkingDays: number;
+  holidayCount: number;
+  rows: EmployeeAnnualPerformance[];
+  currentUser: UserAccount;
+}): GeneratedPDFResult {
+  const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+  const nowStr = new Date().toLocaleString('id-ID', { hour12: false });
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(...MUTED_GRAY);
+  doc.text('DIVISI WORKSHOP & MAINTENANCE — MANPOWER EVALUATION', 12, 10);
+  doc.setTextColor(180, 83, 9);
+  doc.text(`MODUL 2 — EVALUASI TAHUNAN ${year}`, 285, 10, { align: 'right' });
+
+  doc.setFontSize(14);
+  doc.setTextColor(...PRIMARY_AMBER);
+  doc.text('PT BATU KALI WELANG AMPUH (ETIKA09)', 148.5, 16, { align: 'center' });
+
+  doc.setFontSize(10.5);
+  doc.setTextColor(...DARK_SLATE);
+  doc.text(`REKAP PERFORMA KEHADIRAN & SISA CUTI KARYAWAN TAHUN ${year}`, 148.5, 21.5, { align: 'center' });
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.5);
+  doc.setTextColor(...MUTED_GRAY);
+  doc.text(
+    `Jam Kerja: Sen-Jum 07:00-16:00 | Hari Kerja Efektif: ${companyWorkingDays} Hari (${holidayCount} Tgl Merah) | Filter: ${filterInfo}`,
+    148.5,
+    26,
+    { align: 'center' }
+  );
+  doc.text(
+    `Rumus: (Hadir Normal + Lembur Tgl Merah) / Hari Kerja Efektif × 100% (Cuti tidak mengurangi performa) | Dicetak: ${nowStr}`,
+    148.5,
+    30,
+    { align: 'center' }
+  );
+
+  const avgPerf =
+    rows.length > 0
+      ? (rows.reduce((s, r) => s + r.performancePct, 0) / rows.length).toFixed(1)
+      : '0.0';
+
+  autoTable(doc, {
+    startY: 34,
+    head: [[
+      'No',
+      'Nama Karyawan',
+      'Jabatan',
+      'Join Date / Masa Kerja',
+      'HK',
+      'Hadir',
+      'Ijin',
+      'Sakit',
+      'Alpha',
+      'Non-Cuti',
+      'Jatah Cuti',
+      'Cuti Pakai',
+      'Sisa Cuti',
+      'Lembur (Libur)',
+      'Performa (%)',
+    ]],
+    body: rows.map((r, idx) => [
+      String(idx + 1),
+      `${r.manpower.nama || '-'}\nNIK: ${r.manpower.nik || '-'}`,
+      r.manpower.jabatan || '-',
+      `${r.tenure.joinDateYmd || '-'}\n(${r.tenure.label})`,
+      String(r.hariKerjaEfektif),
+      String(r.kehadiranNormal),
+      String(r.ijinCount),
+      String(r.sakitCount),
+      String(r.alphaCount),
+      String(r.totalTidakMasukNonCuti),
+      String(r.jatahCutiTahunan),
+      String(r.cutiTerpakai),
+      r.overCuti > 0 ? `0 (+${r.overCuti})` : String(r.sisaCuti),
+      `${r.lemburTotalCount}x (${r.lemburLiburCount} Lbr)`,
+      `${r.performancePct.toFixed(1)}%`,
+    ]),
+    theme: 'grid',
+    headStyles: {
+      fillColor: DARK_SLATE,
+      textColor: [255, 255, 255],
+      fontSize: 6.5,
+      halign: 'center',
+      valign: 'middle',
+      cellPadding: 1.4,
+    },
+    bodyStyles: {
+      fontSize: 6.3,
+      textColor: DARK_SLATE,
+      cellPadding: 1.3,
+      valign: 'middle',
+    },
+    columnStyles: {
+      0: { cellWidth: 8, halign: 'center' },
+      1: { cellWidth: 40, fontStyle: 'bold' },
+      2: { cellWidth: 27 },
+      3: { cellWidth: 28 },
+      4: { cellWidth: 11, halign: 'right' },
+      5: { cellWidth: 12, halign: 'right' },
+      6: { cellWidth: 11, halign: 'right' },
+      7: { cellWidth: 11, halign: 'right' },
+      8: { cellWidth: 12, halign: 'right' },
+      9: { cellWidth: 15, halign: 'right', fontStyle: 'bold' },
+      10: { cellWidth: 15, halign: 'right' },
+      11: { cellWidth: 15, halign: 'right' },
+      12: { cellWidth: 15, halign: 'right', fontStyle: 'bold' },
+      13: { cellWidth: 26, halign: 'right' },
+      14: { cellWidth: 22, halign: 'right', fontStyle: 'bold' },
+    },
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+    margin: { left: 12, right: 12 },
+  });
+
+  let finalY = (doc as any).lastAutoTable?.finalY || 140;
+  if (finalY > 152) {
+    doc.addPage();
+    finalY = 20;
+  } else {
+    finalY += 8;
+  }
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(...DARK_SLATE);
+  doc.text(`Total Karyawan Dievaluasi: ${rows.length} Orang   |   Rata-rata Performa Kehadiran: ${avgPerf}%`, 12, finalY);
+
+  drawThreeSignatories(doc, finalY + 6, [
+    {
+      title: 'Dibuat Oleh:',
+      name: currentUser.fullName || currentUser.username,
+      role: 'Administrasi Workshop',
+    },
+    {
+      title: 'Diperiksa Oleh:',
+      name: 'Supervisor Maintenance',
+      role: 'Pengawas Operasional',
+    },
+    {
+      title: 'Disetujui Oleh:',
+      name: 'Dodik Mariyadi',
+      role: 'Kabag Workshop PT BKWA',
+    },
+  ]);
+
+  return finalizePdf(doc, `Rekap_Performa_Karyawan_${year}_PT_BKWA.pdf`, `Evaluasi Performa ${year}`);
+}
+
+// ============================================================================
+// 13. MODUL 2: Tab 4 - Kartu Evaluasi Individu Karyawan (1 Tahun)
+// ============================================================================
+export function generateEmployeeEvaluationCardPDF({
+  employee,
+  currentUser,
+}: {
+  employee: EmployeeAnnualPerformance;
+  currentUser: UserAccount;
+}): GeneratedPDFResult {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const nowStr = new Date().toLocaleString('id-ID', { hour12: false });
+  const mp = employee.manpower;
+  const safeName = String(mp.nama || mp.nik || 'Karyawan').replace(/[^a-zA-Z0-9_-]/g, '_');
+
+  // Header Perusahaan
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(...MUTED_GRAY);
+  doc.text('PT BATU KALI WELANG AMPUH (ETIKA09)', 14, 11);
+  doc.setTextColor(180, 83, 9);
+  doc.text(`KARTU EVALUASI TAHUNAN ${employee.year}`, 196, 11, { align: 'right' });
+
+  doc.setFontSize(13.5);
+  doc.setTextColor(...DARK_SLATE);
+  doc.text('LAPORAN PERFORMA KEHADIRAN & CUTI KARYAWAN', 105, 18, { align: 'center' });
+
+  doc.setDrawColor(180, 83, 9);
+  doc.setLineWidth(0.6);
+  doc.line(14, 21.5, 196, 21.5);
+
+  // Identitas Karyawan + Skor Performa
+  autoTable(doc, {
+    startY: 25,
+    body: [
+      [
+        { content: 'Nama Lengkap', styles: { fontStyle: 'bold', fillColor: [248, 250, 252] } },
+        mp.nama || '-',
+        { content: 'NIK', styles: { fontStyle: 'bold', fillColor: [248, 250, 252] } },
+        mp.nik || '-',
+      ],
+      [
+        { content: 'Jabatan / Divisi', styles: { fontStyle: 'bold', fillColor: [248, 250, 252] } },
+        mp.jabatan || '-',
+        { content: 'Status Karyawan', styles: { fontStyle: 'bold', fillColor: [248, 250, 252] } },
+        mp.statusKaryawan || '-',
+      ],
+      [
+        { content: 'Join Date / Masa Kerja', styles: { fontStyle: 'bold', fillColor: [248, 250, 252] } },
+        `${employee.tenure.joinDateYmd || '-'} (${employee.tenure.label})`,
+        { content: 'Periode Evaluasi', styles: { fontStyle: 'bold', fillColor: [248, 250, 252] } },
+        `${employee.effectiveStartYmd} s/d ${employee.effectiveEndYmd}`,
+      ],
+    ],
+    theme: 'grid',
+    styles: { fontSize: 8, cellPadding: 2, textColor: DARK_SLATE },
+    columnStyles: {
+      0: { cellWidth: 38 },
+      1: { cellWidth: 56 },
+      2: { cellWidth: 36 },
+      3: { cellWidth: 52 },
+    },
+    margin: { left: 14, right: 14 },
+  });
+
+  let y = (doc as any).lastAutoTable.finalY + 5;
+
+  // Ringkasan KPI Kehadiran, Absen Non-Cuti, Cuti, & Lembur
+  autoTable(doc, {
+    startY: y,
+    head: [[
+      'Hari Kerja',
+      'Hadir Normal',
+      'Ijin',
+      'Sakit',
+      'Alpha',
+      'Absen Non-Cuti',
+      'Jatah Cuti',
+      'Cuti Pakai',
+      'Sisa Cuti',
+      'Lembur (Libur)',
+      'Performa',
+    ]],
+    body: [[
+      String(employee.hariKerjaEfektif),
+      String(employee.kehadiranNormal),
+      String(employee.ijinCount),
+      String(employee.sakitCount),
+      String(employee.alphaCount),
+      String(employee.totalTidakMasukNonCuti),
+      String(employee.jatahCutiTahunan),
+      String(employee.cutiTerpakai),
+      employee.overCuti > 0 ? `0 (+${employee.overCuti})` : String(employee.sisaCuti),
+      `${employee.lemburTotalCount}x (${employee.lemburLiburCount} Lbr)`,
+      `${employee.performancePct.toFixed(1)}%`,
+    ]],
+    theme: 'grid',
+    headStyles: { fillColor: DARK_SLATE, textColor: [255, 255, 255], fontSize: 6.8, halign: 'center' },
+    bodyStyles: { fontSize: 8, fontStyle: 'bold', halign: 'center', textColor: DARK_SLATE },
+    margin: { left: 14, right: 14 },
+  });
+
+  y = (doc as any).lastAutoTable.finalY + 5;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.2);
+  doc.setTextColor(...MUTED_GRAY);
+  doc.text(
+    `Keterangan Rumus: (${employee.kehadiranNormal} Hadir Normal + ${employee.lemburLiburCount} Hari Lembur Tgl Merah/Libur) / ${employee.hariKerjaEfektif} Hari Kerja Efektif = ${employee.performancePct.toFixed(1)}%. Status Cuti memotong jatah cuti tahunan tanpa mengurangi persentase performa.`,
+    14,
+    y,
+    { maxWidth: 182 }
+  );
+
+  y += 9;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(...DARK_SLATE);
+  doc.text(`Rincian Rekap Bulanan Tahun ${employee.year}`, 14, y);
+
+  autoTable(doc, {
+    startY: y + 2,
+    head: [['Bulan', 'HK', 'Hadir', 'Ijin', 'Sakit', 'Alpha', 'Cuti', 'Dinas Luar', 'Lembur', 'Lbr Tgl Merah', 'Jam Lembur', 'Performa']],
+    body: employee.monthlyBreakdown.map((m) => [
+      m.monthLabel,
+      String(m.hariKerja),
+      String(m.hadirNormal),
+      String(m.ijin),
+      String(m.sakit),
+      String(m.alpha),
+      String(m.cuti),
+      String(m.dinasLuar),
+      String(m.lemburTotal),
+      String(m.lemburLibur),
+      m.lemburHours > 0 ? `${m.lemburHours} j` : '-',
+      m.hariKerja > 0 || m.lemburLibur > 0 ? `${m.performancePct.toFixed(1)}%` : '-',
+    ]),
+    theme: 'grid',
+    headStyles: { fillColor: [51, 65, 85], textColor: [255, 255, 255], fontSize: 6.5, halign: 'center' },
+    bodyStyles: { fontSize: 6.5, textColor: DARK_SLATE, cellPadding: 1.1 },
+    columnStyles: {
+      0: { cellWidth: 24, fontStyle: 'bold' },
+      1: { halign: 'right' },
+      2: { halign: 'right' },
+      3: { halign: 'right' },
+      4: { halign: 'right' },
+      5: { halign: 'right' },
+      6: { halign: 'right' },
+      7: { halign: 'right' },
+      8: { halign: 'right' },
+      9: { halign: 'right' },
+      10: { halign: 'right' },
+      11: { halign: 'right', fontStyle: 'bold' },
+    },
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+    margin: { left: 14, right: 14 },
+  });
+
+  y = (doc as any).lastAutoTable.finalY + 6;
+
+  // Rincian Daftar Tanggal Ijin, Sakit, Alpha, Cuti & Lembur
+  const importantEvents = employee.recordsInYear.filter((r) => {
+    const k = String(r.keterangan || '').trim().toLowerCase();
+    return k !== 'hadir' || r.isHolidayOrWeekend;
+  });
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(...DARK_SLATE);
+  doc.text(`Daftar Kronologis Catatan Ketidakhadiran, Cuti & Lembur (${importantEvents.length} Catatan)`, 14, y);
+
+  autoTable(doc, {
+    startY: y + 2,
+    head: [['Tanggal', 'Status / Keterangan', 'Jam Kerja / Lembur', 'Hari Libur / Tgl Merah', 'Catatan']],
+    body:
+      importantEvents.length > 0
+        ? importantEvents.map((ev) => [
+            ev.tanggal || '-',
+            ev.keterangan || '-',
+            ev.isFullday ? 'Fullday' : `${ev.jamStart || '-'} - ${ev.jamStop || '-'}${ev.parsedHours > 0 ? ` (${ev.parsedHours}j)` : ''}`,
+            ev.isHolidayOrWeekend ? ev.holidayName || 'Hari Libur' : 'Hari Kerja',
+            ev.catatan || '-',
+          ])
+        : [['-', 'Tidak ada catatan Ijin / Sakit / Alpha / Cuti / Lembur pada tahun ini.', '-', '-', '-']],
+    theme: 'grid',
+    headStyles: { fillColor: [51, 65, 85], textColor: [255, 255, 255], fontSize: 6.8 },
+    bodyStyles: { fontSize: 6.6, textColor: DARK_SLATE, cellPadding: 1.2 },
+    columnStyles: {
+      0: { cellWidth: 22 },
+      1: { cellWidth: 34, fontStyle: 'bold' },
+      2: { cellWidth: 34 },
+      3: { cellWidth: 34 },
+      4: { cellWidth: 58 },
+    },
+    alternateRowStyles: { fillColor: [248, 250, 252] },
+    margin: { left: 14, right: 14 },
+  });
+
+  let finalY = (doc as any).lastAutoTable?.finalY || 220;
+  if (finalY > 245) {
+    doc.addPage();
+    finalY = 20;
+  } else {
+    finalY += 8;
+  }
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.2);
+  doc.setTextColor(...MUTED_GRAY);
+  doc.text(`Dicetak pada: ${nowStr} • Dokumen Evaluasi Tahunan Karyawan PT BKWA`, 14, finalY);
+
+  drawThreeSignatories(doc, finalY + 6, [
+    {
+      title: 'Karyawan Yang Dievaluasi:',
+      name: mp.nama || 'Karyawan',
+      role: mp.jabatan || 'Personil',
+    },
+    {
+      title: 'Dibuat / Diperiksa Oleh:',
+      name: currentUser.fullName || currentUser.username,
+      role: 'Administrasi / Supervisor',
+    },
+    {
+      title: 'Mengetahui / Menyetujui:',
+      name: 'Dodik Mariyadi',
+      role: 'Kabag Workshop PT BKWA',
+    },
+  ]);
+
+  return finalizePdf(doc, `Evaluasi_Tahunan_${safeName}_${employee.year}.pdf`, `Evaluasi ${mp.nama || ''} (${employee.year})`);
+}
+
 
 
 

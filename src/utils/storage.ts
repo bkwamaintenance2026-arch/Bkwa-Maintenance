@@ -58,7 +58,9 @@ import {
   MasterPartRelationType,
   MasterPartInterchangeItem,
   RplPackage,
-  RplPackageItem
+  RplPackageItem,
+  HolidayCalendarConfig,
+  HolidayDateItem
 } from '../types';
 import {
   INITIAL_ADMIN_USER,
@@ -122,6 +124,7 @@ const STORAGE_KEYS = {
   CUSTOM_LOGO: 'bkwa_company_custom_logo',
   MASTER_PARTS: 'bkwa_master_parts_v1',
   RPL_PACKAGES: 'bkwa_rpl_packages_v1',
+  HOLIDAY_CALENDAR: 'bkwa_holiday_calendar_v1',
 };
 
 // --- LOGO STORAGE MANAGEMENT (Menjaga custom logo ref yang dipilih pengguna) ---
@@ -1263,6 +1266,130 @@ export function deleteManpower(id: string): { success: boolean; message: string 
   return {
     success: true,
     message: `Data manpower ${target.nama ? `[${target.nama}]` : ''} berhasil dihapus.`,
+  };
+}
+
+// --- MODUL 2 SUB-MODUL 4: KALENDER TANGGAL MERAH (PRESET + MANUAL) ---
+export function getHolidayCalendarConfig(): HolidayCalendarConfig {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.HOLIDAY_CALENDAR);
+    if (!raw) {
+      return { customHolidays: [], removedPresetDates: [] };
+    }
+    const parsed = JSON.parse(raw);
+    return {
+      customHolidays: Array.isArray(parsed?.customHolidays) ? parsed.customHolidays : [],
+      removedPresetDates: Array.isArray(parsed?.removedPresetDates) ? parsed.removedPresetDates : [],
+      updatedAt: parsed?.updatedAt,
+      updatedBy: parsed?.updatedBy,
+    };
+  } catch (e) {
+    console.error('Error reading holiday calendar config', e);
+    return { customHolidays: [], removedPresetDates: [] };
+  }
+}
+
+export function saveHolidayCalendarConfig(config: HolidayCalendarConfig): void {
+  const user = getCurrentUser();
+  const payload: HolidayCalendarConfig = {
+    customHolidays: Array.isArray(config.customHolidays) ? config.customHolidays : [],
+    removedPresetDates: Array.isArray(config.removedPresetDates) ? config.removedPresetDates : [],
+    updatedAt: new Date().toISOString(),
+    updatedBy: user?.fullName || user?.username || 'Sistem',
+  };
+  localStorage.setItem(STORAGE_KEYS.HOLIDAY_CALENDAR, JSON.stringify(payload));
+  syncItemToFirestore('settings', 'national_holidays_config', payload);
+}
+
+export function addCustomHolidayDate(
+  date: string,
+  name: string
+): { success: boolean; message: string; config: HolidayCalendarConfig } {
+  const cleanDate = String(date || '').trim();
+  const cleanName = String(name || '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(cleanDate)) {
+    return { success: false, message: 'Format tanggal harus YYYY-MM-DD.', config: getHolidayCalendarConfig() };
+  }
+  if (!cleanName) {
+    return { success: false, message: 'Nama / keterangan tanggal merah wajib diisi.', config: getHolidayCalendarConfig() };
+  }
+
+  const current = getHolidayCalendarConfig();
+  const filteredCustom = current.customHolidays.filter((h) => h.date !== cleanDate);
+  const newItem: HolidayDateItem = {
+    id: `hol-${cleanDate}-${Date.now()}`,
+    date: cleanDate,
+    name: cleanName,
+    source: 'MANUAL',
+    createdAt: new Date().toISOString(),
+  };
+
+  const nextConfig: HolidayCalendarConfig = {
+    customHolidays: [...filteredCustom, newItem].sort((a, b) => a.date.localeCompare(b.date)),
+    removedPresetDates: current.removedPresetDates.filter((d) => d !== cleanDate),
+  };
+
+  saveHolidayCalendarConfig(nextConfig);
+  logActivity({
+    aksi: 'CREATE',
+    keterangan: `Tambah Tanggal Merah Manual: ${cleanDate} (${cleanName})`,
+  });
+  return {
+    success: true,
+    message: `Tanggal merah ${cleanDate} (${cleanName}) berhasil ditambahkan.`,
+    config: getHolidayCalendarConfig(),
+  };
+}
+
+export function removeHolidayDate(
+  date: string,
+  source: 'PRESET' | 'MANUAL'
+): { success: boolean; message: string; config: HolidayCalendarConfig } {
+  const cleanDate = String(date || '').trim();
+  const current = getHolidayCalendarConfig();
+  let nextConfig: HolidayCalendarConfig;
+
+  if (source === 'MANUAL') {
+    nextConfig = {
+      ...current,
+      customHolidays: current.customHolidays.filter((h) => h.date !== cleanDate),
+    };
+  } else {
+    const set = new Set(current.removedPresetDates);
+    set.add(cleanDate);
+    nextConfig = {
+      ...current,
+      removedPresetDates: Array.from(set),
+    };
+  }
+
+  saveHolidayCalendarConfig(nextConfig);
+  logActivity({
+    aksi: 'HAPUS',
+    keterangan: `Hapus Tanggal Merah (${source}): ${cleanDate}`,
+  });
+  return {
+    success: true,
+    message: `Tanggal merah ${cleanDate} dihapus dari kalender kerja.`,
+    config: getHolidayCalendarConfig(),
+  };
+}
+
+export function restorePresetHolidaysForYear(year: number): {
+  success: boolean;
+  message: string;
+  config: HolidayCalendarConfig;
+} {
+  const current = getHolidayCalendarConfig();
+  const nextConfig: HolidayCalendarConfig = {
+    ...current,
+    removedPresetDates: current.removedPresetDates.filter((d) => !String(d).startsWith(`${year}-`)),
+  };
+  saveHolidayCalendarConfig(nextConfig);
+  return {
+    success: true,
+    message: `Daftar hari libur nasional preset tahun ${year} berhasil dipulihkan.`,
+    config: getHolidayCalendarConfig(),
   };
 }
 

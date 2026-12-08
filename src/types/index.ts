@@ -234,11 +234,28 @@ export interface ManpowerData {
   statusKerja?: StatusKerjaKaryawan | string;
   catatanKerja?: string;
   tglCatatan?: string;
+  // Jatah Cuti Tahunan Manual (Angka 0 = tidak mendapat cuti)
+  jatahCutiTahunan?: number;
   // Otorisasi Akses Sistem (Didaftarkan oleh Akun Developer di Modul 2):
   isUserAccountActive?: boolean;        // Aktifkan login sistem untuk karyawan ini
   permissions?: GranularUserPermissions; // Pilihan centang izin per modul (Viewer, Input, Edit, Delete, Export)
   createdAt: string;
   updatedAt: string;
+}
+
+export interface HolidayDateItem {
+  id: string;
+  date: string;       // YYYY-MM-DD
+  name: string;
+  source: 'PRESET' | 'MANUAL';
+  createdAt?: string;
+}
+
+export interface HolidayCalendarConfig {
+  customHolidays: HolidayDateItem[];   // Tanggal merah tambahan manual oleh admin/developer
+  removedPresetDates: string[];      // Tanggal preset YYYY-MM-DD yang dihapus/dinonaktifkan manual
+  updatedAt?: string;
+  updatedBy?: string;
 }
 
 // Sub-Modul 2: Catatan Harian Manpower (Jabatan, Filter Nama, Jam Start - Stop, Fitur Fullday, Keterangan, Catatan)

@@ -36,7 +36,8 @@ import {
   Sparkles, 
   ClipboardList,
   UserCheck,
-  Printer
+  Printer,
+  Award
 } from 'lucide-react';
 import { 
   isDeveloper,
@@ -58,6 +59,7 @@ import {
 } from '../../utils/storage';
 import { MechanicWorkLogSubView } from './MechanicWorkLogSubView';
 import { CatatanHarianManpowerSubView } from './CatatanHarianManpowerSubView';
+import { ManpowerPerformanceSubView } from './ManpowerPerformanceSubView';
 import { PdfPreviewModal } from '../common/PdfPreviewModal';
 import { generateManpowerListPDF, exportManpowerListToPDF } from '../../utils/pdfGenerator';
 
@@ -79,10 +81,11 @@ const EMPTY_FORM = {
   noWa: '',
   statusKaryawan: '',
   tglMasukKerja: '',
+  jatahCutiTahunan: '0',
   keterangan: '',
 };
 
-type SubModuleTab = 'data_karyawan' | 'catatan_harian' | 'pekerjaan_mekanik';
+type SubModuleTab = 'data_karyawan' | 'catatan_harian' | 'pekerjaan_mekanik' | 'performa_kehadiran';
 
 export const ManpowerView: React.FC<ManpowerViewProps> = ({
   manpowerList,
@@ -224,6 +227,7 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
       return;
     }
 
+    const parsedLeaveQuota = Math.max(0, Math.floor(Number(formData.jatahCutiTahunan) || 0));
     const payload = {
       nik: formData.nik.trim(),
       nama: formData.nama.trim(),
@@ -231,6 +235,7 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
       noWa: formData.noWa.trim(),
       statusKaryawan: formData.statusKaryawan.trim(),
       tglMasukKerja: formData.tglMasukKerja.trim(),
+      jatahCutiTahunan: parsedLeaveQuota,
       keterangan: formData.keterangan.trim(),
     };
 
@@ -267,6 +272,7 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
       noWa: mp.noWa || '',
       statusKaryawan: mp.statusKaryawan || '',
       tglMasukKerja: mp.tglMasukKerja || '',
+      jatahCutiTahunan: String(mp.jatahCutiTahunan ?? 0),
       keterangan: mp.keterangan || '',
     });
     setFeedback({
@@ -278,6 +284,42 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
     if (formEl) {
       formEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
+  };
+
+  // Update Jatah Cuti Tahunan langsung dari Tab 4 Dashboard Performa & Cuti
+  const handleUpdateLeaveQuota = (manpowerId: string, newQuota: number) => {
+    const mp = manpowerList.find((m) => m.id === manpowerId);
+    if (!mp) {
+      return { success: false, message: 'Data karyawan tidak ditemukan.' };
+    }
+    const cleanQuota = Math.max(0, Math.floor(Number(newQuota) || 0));
+    const res = onSaveManpower(
+      {
+        nik: mp.nik || '',
+        nama: mp.nama || '',
+        jabatan: mp.jabatan || '',
+        noWa: mp.noWa || '',
+        statusKaryawan: mp.statusKaryawan || '',
+        tglMasukKerja: mp.tglMasukKerja || '',
+        jatahCutiTahunan: cleanQuota,
+        keterangan: mp.keterangan || '',
+        statusKerja: mp.statusKerja,
+        catatanKerja: mp.catatanKerja,
+        tglCatatan: mp.tglCatatan,
+        isUserAccountActive: mp.isUserAccountActive,
+        permissions: mp.permissions,
+      },
+      manpowerId
+    );
+    if (res.success) {
+      setFeedback({
+        type: 'success',
+        message: `Jatah cuti tahunan ${mp.nama || mp.nik} diperbarui menjadi ${cleanQuota} hari.`,
+      });
+    } else {
+      setFeedback({ type: 'error', message: res.message });
+    }
+    return res;
   };
 
   // Sub-Modul 2 Handlers: Catatan Harian Manpower
@@ -428,6 +470,7 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
       'NO WHATSAPP',
       'STATUS KARYAWAN',
       'TGL MASUK KERJA',
+      'JATAH CUTI (HARI)',
       'KETERANGAN'
     ];
     const rows = sortedList.map((m) => [
@@ -437,6 +480,7 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
       `"${m.noWa || ''}"`,
       `"${m.statusKaryawan || ''}"`,
       `"${m.tglMasukKerja || ''}"`,
+      `"${m.jatahCutiTahunan ?? 0}"`,
       `"${(m.keterangan || '').replace(/"/g, '""')}"`,
     ]);
     const csvContent = '\uFEFF' + 
@@ -662,7 +706,7 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
           <button
             type="button"
             onClick={() => setActiveSubModule('pekerjaan_mekanik')}
-            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-mono text-xs font-bold transition shadow-sm ${
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-mono text-xs font-bold transition shadow-sm whitespace-nowrap ${
               activeSubModule === 'pekerjaan_mekanik'
                 ? 'bg-amber-500 text-stone-950 shadow-amber-500/20'
                 : 'bg-stone-800/80 text-stone-300 hover:text-white hover:bg-stone-800'
@@ -676,6 +720,26 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
               {mechanicWorkLogs.length} Log
             </span>
           </button>
+
+          {/* Sub-Modul 4: Dashboard Performa & Cuti */}
+          <button
+            id="btn-tab-performa-cuti"
+            type="button"
+            onClick={() => setActiveSubModule('performa_kehadiran')}
+            className={`flex items-center gap-2 px-4 py-2.5 rounded-xl font-mono text-xs font-bold transition shadow-sm whitespace-nowrap ${
+              activeSubModule === 'performa_kehadiran'
+                ? 'bg-amber-500 text-stone-950 shadow-amber-500/20'
+                : 'bg-stone-800/80 text-stone-300 hover:text-white hover:bg-stone-800'
+            }`}
+          >
+            <Award className="w-4 h-4" />
+            <span>4. Dashboard Performa &amp; Cuti</span>
+            <span className={`text-[10px] px-1.5 py-0.5 rounded-md font-mono tabular-nums ${
+              activeSubModule === 'performa_kehadiran' ? 'bg-stone-950/20 text-stone-950 font-black' : 'bg-stone-900 text-amber-400'
+            }`}>
+              {manpowerList.length}
+            </span>
+          </button>
         </div>
 
         <div className="text-[11px] font-mono text-stone-400 hidden sm:block">
@@ -683,6 +747,8 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
             ? 'Kelola master data personil karyawan workshop & operasional'
             : activeSubModule === 'catatan_harian'
             ? 'Pencatatan harian jam kerja, status kehadiran, lembur & dinas'
+            : activeSubModule === 'performa_kehadiran'
+            ? 'Monitoring % performa kehadiran (Senin–Jumat + lembur libur), cuti & evaluasi tahunan'
             : 'Monitoring pekerjaan non-unit, workshop & sarana mekanik/magang'}
         </div>
       </div>
@@ -690,7 +756,14 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
       {/* ========================================================================= */}
       {/* KONTEN SUB-MODUL AKTIF */}
       {/* ========================================================================= */}
-      {activeSubModule === 'pekerjaan_mekanik' ? (
+      {activeSubModule === 'performa_kehadiran' ? (
+        <ManpowerPerformanceSubView
+          manpowerList={manpowerList}
+          dailyLogs={dailyManpowerLogs}
+          currentUser={currentUser}
+          onUpdateLeaveQuota={handleUpdateLeaveQuota}
+        />
+      ) : activeSubModule === 'pekerjaan_mekanik' ? (
         <MechanicWorkLogSubView
           workLogs={mechanicWorkLogs}
           manpowerList={manpowerList}
@@ -959,8 +1032,30 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
                   </div>
                 </div>
 
-                {/* 7. KETERANGAN TAMBAHAN */}
-                <div className="sm:col-span-2 lg:col-span-3">
+                {/* 7. JATAH CUTI TAHUNAN (MANUAL) */}
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-[11px] font-mono font-bold uppercase tracking-wider text-amber-400">
+                      JATAH CUTI TAHUNAN (HARI)
+                    </label>
+                    <span className="text-[10px] text-stone-400 font-mono">
+                      0 = Tidak dapat cuti
+                    </span>
+                  </div>
+                  <input
+                    id="field-manpower-jatah-cuti"
+                    type="number"
+                    min={0}
+                    max={60}
+                    value={formData.jatahCutiTahunan}
+                    onChange={(e) => setFormData({ ...formData, jatahCutiTahunan: e.target.value })}
+                    placeholder="0"
+                    className="w-full bg-stone-800/90 border border-stone-700 rounded-xl px-3 py-2 text-xs text-stone-100 placeholder-stone-500 font-mono tabular-nums focus:outline-none focus:ring-2 focus:ring-amber-500"
+                  />
+                </div>
+
+                {/* 8. KETERANGAN TAMBAHAN */}
+                <div className="sm:col-span-2 lg:col-span-2">
                   <label className="block text-[11px] font-mono font-bold uppercase tracking-wider text-stone-300 mb-1">
                     KETERANGAN TAMBAHAN
                   </label>
@@ -1109,6 +1204,7 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
                     {renderSortHeader('NO WA', 'noWa')}
                     {renderSortHeader('STATUS KARYAWAN', 'statusKaryawan')}
                     {renderSortHeader('TGL. MASUK', 'tglMasukKerja')}
+                    <th className="py-3 px-3 text-center whitespace-nowrap">JATAH CUTI</th>
                     {renderSortHeader('KETERANGAN', 'keterangan')}
                     <th className="py-3 px-3 text-center sticky right-0 bg-stone-950/90 shadow-l">
                       AKSI
@@ -1175,6 +1271,9 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
                         placeholder="YYYY-MM-DD..."
                         className="w-full min-w-[90px] bg-stone-950 border border-stone-700/80 rounded-lg px-2 py-1 text-[11px] font-mono text-stone-200 placeholder-stone-500 focus:outline-none focus:border-amber-500"
                       />
+                    </th>
+                    <th className="p-1.5 text-center text-[10px] font-mono text-stone-500">
+                      Hari/Th
                     </th>
                     <th className="p-1.5">
                       <input
@@ -1279,6 +1378,17 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
                             {formatDisplayDate(mp.tglMasukKerja)}
                           </td>
 
+                          {/* JATAH CUTI TAHUNAN */}
+                          <td className="py-3 px-3 font-mono tabular-nums text-center whitespace-nowrap">
+                            {(mp.jatahCutiTahunan ?? 0) > 0 ? (
+                              <span className="inline-block px-2 py-0.5 rounded bg-emerald-950/50 border border-emerald-700/60 text-emerald-300 text-[11px] font-bold">
+                                {mp.jatahCutiTahunan} Hari
+                              </span>
+                            ) : (
+                              <span className="text-stone-500 text-[11px]">0 Hari</span>
+                            )}
+                          </td>
+
                           {/* KETERANGAN */}
                           <td className="py-3 px-3 text-stone-300 max-w-xs truncate">
                             {mp.keterangan || '-'}
@@ -1339,7 +1449,7 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
                     })
                   ) : (
                     <tr>
-                      <td colSpan={8} className="py-12 text-center text-stone-400 text-xs">
+                      <td colSpan={9} className="py-12 text-center text-stone-400 text-xs">
                         {manpowerList.length === 0 ? (
                           <div className="space-y-1">
                             <p className="font-bold text-stone-300">Belum ada data manpower yang terdaftar.</p>
@@ -1416,6 +1526,13 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
                     <div className="flex justify-between border-b border-stone-800 pb-2">
                       <span className="text-stone-400 uppercase font-mono text-[10px]">TGL. MASUK KERJA:</span>
                       <span className="text-stone-200 font-mono">{formatDisplayDate(viewingData.tglMasukKerja)}</span>
+                    </div>
+
+                    <div className="flex justify-between border-b border-stone-800 pb-2">
+                      <span className="text-stone-400 uppercase font-mono text-[10px]">JATAH CUTI TAHUNAN:</span>
+                      <span className="text-emerald-400 font-mono font-bold tabular-nums">
+                        {viewingData.jatahCutiTahunan ?? 0} Hari / Tahun
+                      </span>
                     </div>
 
                     <div className="pt-1">
