@@ -74,6 +74,9 @@ import {
   getDeterministicDocId,
   deleteStaleFirestoreDoc,
   batchSyncToFirestore,
+  getCachedCloudBreakdownCounter,
+  updateCachedCloudBreakdownCounter,
+  syncNewBreakdownWithCloudCounter,
 } from '../services/firestoreSync';
 
 const STORAGE_KEYS = {
@@ -1768,12 +1771,17 @@ export function getAllBreakdowns(): BreakdownRecord[] {
 }
 
 export function saveBreakdownList(records: BreakdownRecord[]): void {
-  localStorage.setItem(STORAGE_KEYS.BREAKDOWN, JSON.stringify(records));
+  try {
+    localStorage.setItem(STORAGE_KEYS.BREAKDOWN, JSON.stringify(records));
+  } catch (e) {
+    console.warn('Peringatan menyimpan breakdown ke localStorage:', e);
+  }
 }
 
 /**
  * Generate No Maintenance Order / No Notifikasi dengan aturan:
  * 2 digit tahun dan 4 digit no urut (Contoh: 260001)
+ * Menggabungkan counter lokal, counter Cloud tersinkron, dan nomor tertinggi yang sudah ada.
  */
 export function generateNextNotificationNumber(dateStr?: string): string {
   // Ambil tahun dari tanggal input atau hari ini
@@ -1789,20 +1797,39 @@ export function generateNextNotificationNumber(dateStr?: string): string {
     year2Digits = String(now.getFullYear()).slice(-2);
   }
 
-  // Ambil persistent counter
-  let currentCounter = 1;
+  // 1. Ambil persistent counter lokal
+  let localCounter = 0;
   try {
     const saved = localStorage.getItem(STORAGE_KEYS.BREAKDOWN_COUNTER);
     if (saved) {
       const num = parseInt(saved, 10);
-      if (!isNaN(num)) currentCounter = num + 1;
+      if (!isNaN(num)) localCounter = num;
     }
   } catch {
-    currentCounter = 1;
+    localCounter = 0;
   }
 
-  // Pastikan tidak duplikat dengan record yang sudah ada (4 digit no urut)
+  // 2. Ambil counter Cloud yang tersinkron di cache
+  const cloudCounter = getCachedCloudBreakdownCounter(year2Digits);
+
+  // 3. Cari nomor urut tertinggi dari seluruh record breakdown untuk tahun terkait
   const existingRecords = getAllBreakdowns();
+  let maxExistingSerial = 0;
+  existingRecords.forEach((r) => {
+    [r.noNotifikasi, r.noMaintenanceOrder].forEach((val) => {
+      const str = String(val || '').trim();
+      if (str.startsWith(year2Digits) && str.length >= 6) {
+        const suffix = parseInt(str.slice(year2Digits.length), 10);
+        if (!isNaN(suffix) && suffix > maxExistingSerial) {
+          maxExistingSerial = suffix;
+        }
+      }
+    });
+  });
+
+  let currentCounter = Math.max(localCounter, cloudCounter, maxExistingSerial) + 1;
+
+  // Pastikan tidak duplikat dengan record yang sudah ada (4 digit no urut)
   while (
     existingRecords.some(
       (r) =>
@@ -1813,7 +1840,12 @@ export function generateNextNotificationNumber(dateStr?: string): string {
     currentCounter++;
   }
 
-  localStorage.setItem(STORAGE_KEYS.BREAKDOWN_COUNTER, String(currentCounter));
+  try {
+    localStorage.setItem(STORAGE_KEYS.BREAKDOWN_COUNTER, String(currentCounter));
+  } catch {
+    // Abaikan jika storage penuh
+  }
+  updateCachedCloudBreakdownCounter(year2Digits, currentCounter);
 
   // Format 4 digit nomor urut: 0001 -> 260001
   const serial4Digits = String(currentCounter).padStart(4, '0');
@@ -1960,7 +1992,8 @@ export function registerBreakdown(
 
   records.unshift(newRecord);
   saveBreakdownList(records);
-  syncItemToFirestore('breakdowns', newRecord.id, newRecord);
+  const year2Digits = (noNotifikasi || '').slice(0, 2) || String(new Date().getFullYear()).slice(-2);
+  syncNewBreakdownWithCloudCounter(newRecord, year2Digits);
   syncBreakdownPartsToSupplyTrackings(records);
 
   logActivity({

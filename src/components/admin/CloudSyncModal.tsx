@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { 
   Cloud, 
+  CloudOff,
   Database, 
   CheckCircle2, 
   RefreshCw, 
@@ -9,14 +10,11 @@ import {
   ShieldCheck, 
   Globe, 
   ExternalLink, 
-  Copy, 
-  Check, 
   X, 
-  Layers, 
-  Cpu, 
-  Server,
   Zap,
-  Info
+  Info,
+  AlertTriangle,
+  Wrench
 } from 'lucide-react';
 import { 
   uploadAllLocalDataToFirestore, 
@@ -26,8 +24,12 @@ import {
   subscribeSyncStatus, 
   SyncStatus,
   clearLocalModules124Keep3,
-  cleanLocalDuplicates 
+  cleanLocalDuplicates,
+  flushSyncOutbox,
+  clearBreakdownTombstonesAndForcePull,
+  getBreakdownTombstoneCount
 } from '../../services/firestoreSync';
+import { getAllBreakdowns } from '../../utils/storage';
 
 interface CloudSyncModalProps {
   isOpen: boolean;
@@ -50,13 +52,18 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
   const [isLoadingStats, setIsLoadingStats] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error' | 'info'; text: string } | null>(null);
   const [activeTab, setActiveTab] = useState<'status' | 'kapasitas' | 'vercel'>('status');
-  const [copiedKey, setCopiedKey] = useState<string | null>(null);
+  const [isRecoveringBreakdowns, setIsRecoveringBreakdowns] = useState(false);
+  const [isFlushingOutbox, setIsFlushingOutbox] = useState(false);
+  const [localBreakdownCount, setLocalBreakdownCount] = useState<number>(() => getAllBreakdowns().length);
+  const [tombstoneCount, setTombstoneCount] = useState<number>(() => getBreakdownTombstoneCount());
 
   const fetchCloudStats = async () => {
     setIsLoadingStats(true);
     try {
       const stats = await checkFirestoreDatabaseCounts();
       setCloudStats(stats);
+      setLocalBreakdownCount(getAllBreakdowns().length);
+      setTombstoneCount(getBreakdownTombstoneCount());
     } catch (e) {
       console.warn('Gagal memuat statistik cloud:', e);
     } finally {
@@ -105,6 +112,34 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
     }
   };
 
+  const handleFlushOutbox = async () => {
+    setIsFlushingOutbox(true);
+    const res = await flushSyncOutbox();
+    setIsFlushingOutbox(false);
+    await fetchCloudStats();
+    if (onDataRefreshed) onDataRefreshed();
+    setFeedback({
+      type: res.remaining === 0 ? 'success' : 'error',
+      text:
+        res.remaining === 0
+          ? `Berhasil mengirim ${res.processed} data antrean ke Cloud Firestore.`
+          : `${res.processed} data terkirim, masih ada ${res.remaining} antrean menunggu koneksi.`,
+    });
+  };
+
+  const handleRecoverBreakdownsFromCloud = async () => {
+    setIsRecoveringBreakdowns(true);
+    setFeedback({ type: 'info', text: 'Membersihkan filter cache & menarik ulang seluruh data Breakdown dari Cloud...' });
+    const res = await clearBreakdownTombstonesAndForcePull();
+    setIsRecoveringBreakdowns(false);
+    await fetchCloudStats();
+    if (onDataRefreshed) onDataRefreshed();
+    setFeedback({
+      type: res.success ? 'success' : 'error',
+      text: res.message,
+    });
+  };
+
   const handleClearLocalM124 = () => {
     if (window.confirm('Bersihkan data lokal Modul 1, 2, dan 4 di laptop ini?\n\nCatatan:\n- Data Modul 3 (Maintenance Breakdown) di laptop ini TETAP AMAN dan TIDAK DIHAPUS.\n- Data Modul 1, 2, 4 akan ditarik bersih dari Cloud Firestore (PC Kantor) tanpa duplikat.')) {
       clearLocalModules124Keep3();
@@ -115,12 +150,6 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
         text: 'Data lokal Modul 1, 2, 4 berhasil di-reset! Modul 3 (Breakdown) tetap aman, dan data dari PC Kantor akan otomatis ditarik bersih dari Cloud.'
       });
     }
-  };
-
-  const copyToClipboard = (text: string, keyName: string) => {
-    navigator.clipboard.writeText(text);
-    setCopiedKey(keyName);
-    setTimeout(() => setCopiedKey(null), 2000);
   };
 
   return (
@@ -235,39 +264,119 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({
               
               {/* STATUS CARD */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-                <div className="p-4 rounded-2xl bg-stone-800/80 border border-emerald-600/40 flex flex-col justify-between">
+                <div
+                  className={`p-4 rounded-2xl bg-stone-800/80 border flex flex-col justify-between ${
+                    !syncStatus.isOnline
+                      ? 'border-rose-600/50'
+                      : syncStatus.pendingOutboxCount > 0 || !syncStatus.connected
+                      ? 'border-amber-600/50'
+                      : 'border-emerald-600/40'
+                  }`}
+                >
                   <div className="flex items-center justify-between text-xs text-stone-400 mb-2">
                     <span>Status Koneksi Cloud</span>
-                    <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse"></span>
+                    <span className="font-mono text-[11px] text-stone-400">
+                      {syncStatus.isOnline ? 'Online' : 'Offline'}
+                    </span>
                   </div>
                   <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-5 h-5 text-emerald-400" />
-                    <span className="text-base font-bold text-emerald-300">Terhubung & Realtime</span>
+                    {!syncStatus.isOnline ? (
+                      <CloudOff className="w-5 h-5 text-rose-400 shrink-0" />
+                    ) : syncStatus.pendingOutboxCount > 0 || !syncStatus.connected ? (
+                      <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />
+                    ) : (
+                      <CheckCircle2 className="w-5 h-5 text-emerald-400 shrink-0" />
+                    )}
+                    <span
+                      className={`text-base font-bold ${
+                        !syncStatus.isOnline
+                          ? 'text-rose-300'
+                          : syncStatus.pendingOutboxCount > 0 || !syncStatus.connected
+                          ? 'text-amber-300'
+                          : 'text-emerald-300'
+                      }`}
+                    >
+                      {!syncStatus.isOnline
+                        ? 'Perangkat Offline'
+                        : syncStatus.isSyncing
+                        ? 'Sedang Menyinkronkan...'
+                        : syncStatus.pendingOutboxCount > 0
+                        ? `Antrean (${syncStatus.pendingOutboxCount})`
+                        : syncStatus.connected
+                        ? 'Terhubung & Realtime'
+                        : 'Koneksi Terhambat'}
+                    </span>
                   </div>
                   <p className="text-[11px] text-stone-400 mt-2">
-                    Multi-device onSnapshot listener aktif pada seluruh modul.
+                    {syncStatus.error
+                      ? `Info terakhir: ${syncStatus.error}`
+                      : 'Multi-device onSnapshot listener & anti-bentrok ID aktif.'}
                   </p>
                 </div>
 
                 <div className="p-4 rounded-2xl bg-stone-800/80 border border-stone-700 flex flex-col justify-between">
-                  <div className="text-xs text-stone-400 mb-2">Database ID (Firestore)</div>
-                  <div className="text-sm font-mono font-bold text-amber-300 truncate" title="ai-studio-ptbkwamaintenanc-1d65f0b2-a3b8-4af5-bda6-4540154e5060">
-                    ptbkwa-maintenance-db
+                  <div className="text-xs text-stone-400 mb-2">Antrean Kirim Ulang (Outbox)</div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-base font-mono tabular-nums font-bold text-amber-300">
+                      {syncStatus.pendingOutboxCount} tertunda
+                    </span>
+                    {syncStatus.pendingOutboxCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={handleFlushOutbox}
+                        disabled={isFlushingOutbox}
+                        className="px-2.5 py-1 rounded-lg bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold text-[11px] transition disabled:opacity-50 whitespace-nowrap"
+                      >
+                        {isFlushingOutbox ? 'Mengirim...' : 'Kirim Ulang'}
+                      </button>
+                    )}
                   </div>
                   <p className="text-[11px] text-stone-400 mt-2">
-                    Google Cloud Firestore Enterprise Edition.
+                    Input saat sinyal quarry putus otomatis masuk antrean & dikirim ulang saat online.
                   </p>
                 </div>
 
                 <div className="p-4 rounded-2xl bg-stone-800/80 border border-stone-700 flex flex-col justify-between">
                   <div className="text-xs text-stone-400 mb-2">Sinkronisasi Terakhir</div>
-                  <div className="text-base font-bold text-sky-300">
-                    {syncStatus.lastSyncTime || 'Baru Saja'}
+                  <div className="text-base font-mono tabular-nums font-bold text-sky-300">
+                    {syncStatus.lastSyncTime || 'Belum ada'}
                   </div>
                   <p className="text-[11px] text-stone-400 mt-2">
-                    Setiap ada input baru langsung otomatis terkirim.
+                    Setiap input/update otomatis disinkronkan dengan counter 26XXXX terpusat.
                   </p>
                 </div>
+              </div>
+
+              {/* DIAGNOSTIK & PEMULIHAN MODUL 3 BREAKDOWN */}
+              <div className="p-4 rounded-2xl bg-stone-950/90 border border-sky-700/40 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2 text-xs font-bold text-sky-300">
+                    <Wrench className="w-4 h-4 text-sky-400 shrink-0" />
+                    <span>Diagnostik &amp; Pemulihan Data Breakdown (Modul 3)</span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-stone-300 font-mono tabular-nums">
+                    <span>Di Browser Ini: {localBreakdownCount} data</span>
+                    <span aria-hidden="true" className="text-stone-600">·</span>
+                    <span>
+                      Di Cloud Firestore:{' '}
+                      {cloudStats?.categories.find((c) => c.collection === 'breakdowns')?.count ?? '...'} data
+                    </span>
+                    <span aria-hidden="true" className="text-stone-600">·</span>
+                    <span>Filter Hapus Lokal: {tombstoneCount}</span>
+                  </div>
+                  <p className="text-[11px] text-stone-400 max-w-xl">
+                    Jika data Breakdown dari HP belum tampil di Laptop akibat cache lama atau daftar penghapusan lokal, klik tombol pemulihan untuk menarik bersih seluruh data dari Cloud Firestore.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleRecoverBreakdownsFromCloud}
+                  disabled={isRecoveringBreakdowns}
+                  className="px-4 py-2.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-stone-950 font-extrabold text-xs flex items-center justify-center gap-2 transition shrink-0 whitespace-nowrap disabled:opacity-50"
+                >
+                  <RefreshCw className={`w-4 h-4 ${isRecoveringBreakdowns ? 'animate-spin' : ''}`} />
+                  <span>{isRecoveringBreakdowns ? 'Memulihkan...' : 'Pulihkan Breakdown Cloud'}</span>
+                </button>
               </div>
 
               {/* ACTION BUTTONS: TARIK & UPLOAD */}

@@ -91,7 +91,13 @@ import { BkwaLogo } from './components/BkwaLogo';
 import { AccessControlModal } from './components/admin/AccessControlModal';
 import { GoogleSheetsSyncModal } from './components/admin/GoogleSheetsSyncModal';
 import { CloudSyncModal } from './components/admin/CloudSyncModal';
-import { setupRealtimeFirestoreListeners, cleanLocalDuplicates, downloadAllFirestoreDataToLocal } from './services/firestoreSync';
+import {
+  setupRealtimeFirestoreListeners,
+  cleanLocalDuplicates,
+  downloadAllFirestoreDataToLocal,
+  sanitizeLegacyBreakdownTombstones,
+  startAutoSyncLifecycle,
+} from './services/firestoreSync';
 import { getSavedSpreadsheetId } from './services/googleSheets';
 
 export default function App() {
@@ -147,16 +153,24 @@ export default function App() {
     if (user) {
       setLocalCurrentUser(user);
     }
+    sanitizeLegacyBreakdownTombstones();
     cleanLocalDuplicates();
     refreshAllData();
 
     // Tarik data terbaru dari Cloud Firestore secara otomatis saat aplikasi dimuat
-    downloadAllFirestoreDataToLocal().then(() => {
-      refreshAllData();
-    }).catch((e) => console.warn('Sync initial pull notice:', e));
+    downloadAllFirestoreDataToLocal()
+      .then(() => {
+        refreshAllData();
+      })
+      .catch((e) => console.warn('Sync initial pull notice:', e));
 
     // Aktifkan Real-Time Listener Cloud Firestore (Multi-Device Sync)
     const unsubFirestore = setupRealtimeFirestoreListeners(() => {
+      refreshAllData();
+    });
+
+    // Aktifkan auto-sync saat online kembali, fokus tab, dan retry antrean outbox
+    const stopAutoLifecycle = startAutoSyncLifecycle(() => {
       refreshAllData();
     });
 
@@ -167,13 +181,20 @@ export default function App() {
       setUsersList(getAllUsers());
     };
 
+    const handleFirestoreSyncedEvent = () => {
+      refreshAllData();
+    };
+
     window.addEventListener('bkwa-user-session-updated', handleSessionUpdated);
     window.addEventListener('bkwa-users-updated', handleSessionUpdated);
+    window.addEventListener('bkwa-firestore-synced', handleFirestoreSyncedEvent);
 
     return () => {
       unsubFirestore();
+      stopAutoLifecycle();
       window.removeEventListener('bkwa-user-session-updated', handleSessionUpdated);
       window.removeEventListener('bkwa-users-updated', handleSessionUpdated);
+      window.removeEventListener('bkwa-firestore-synced', handleFirestoreSyncedEvent);
     };
   }, []);
 

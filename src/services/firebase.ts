@@ -1,23 +1,40 @@
 import { initializeApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
-import { 
-  getFirestore, 
-  doc, 
-  getDocFromServer, 
-  setDoc, 
-  getDocs, 
-  collection, 
-  onSnapshot, 
-  writeBatch,
-  Unsubscribe 
+import {
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  doc,
+  getDocFromServer,
+  Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 // Inisialisasi Firebase App
 export const app = initializeApp(firebaseConfig);
 
-// Inisialisasi Firestore Database (Wajib menyertakan firestoreDatabaseId dari config)
-export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+// Inisialisasi Firestore Database dengan Persistent Cache & AutoDetect Long Polling
+// (Penting untuk jaringan kantor/laptop dengan proxy/firewall agar onSnapshot tidak macet)
+function createFirestoreInstance(): Firestore {
+  try {
+    return initializeFirestore(
+      app,
+      {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+        experimentalAutoDetectLongPolling: true,
+      },
+      firebaseConfig.firestoreDatabaseId
+    );
+  } catch (err) {
+    console.warn('Fallback ke getFirestore standar:', err);
+    return getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  }
+}
+
+export const db: Firestore = createFirestoreInstance();
 
 // Inisialisasi Firebase Authentication
 export const auth = getAuth(app);
@@ -58,10 +75,11 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
       emailVerified: auth.currentUser?.emailVerified || null,
       isAnonymous: auth.currentUser?.isAnonymous || null,
       tenantId: auth.currentUser?.tenantId || null,
-      providerInfo: auth.currentUser?.providerData?.map((provider) => ({
-        providerId: provider.providerId,
-        email: provider.email,
-      })) || [],
+      providerInfo:
+        auth.currentUser?.providerData?.map((provider) => ({
+          providerId: provider.providerId,
+          email: provider.email,
+        })) || [],
     },
     operationType,
     path,
@@ -74,21 +92,14 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
 export async function testConnection(): Promise<boolean> {
   try {
     const testDocRef = doc(db, 'test', 'connection');
-    // Coba simpan atau ambil status koneksi
-    await setDoc(testDocRef, {
-      status: 'connected',
-      timestamp: new Date().toISOString(),
-      appName: 'PT BKWA Maintenance System'
-    }, { merge: true });
-    
     await getDocFromServer(testDocRef);
     console.log('✅ Firebase Firestore Terhubung Sukses (Database ID:', firebaseConfig.firestoreDatabaseId, ')');
     return true;
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.warn('⚠️ Firebase Client Offline, data lokal akan digunakan sementara.');
+      console.warn('⚠️ Firebase Client Offline, data lokal & antrean outbox akan digunakan sementara.');
     } else {
-      console.error('⚠️ Firebase Connection Check Error:', error);
+      console.warn('⚠️ Firebase Connection Check Notice:', error);
     }
     return false;
   }

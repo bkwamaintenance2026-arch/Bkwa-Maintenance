@@ -9,6 +9,9 @@ import {
   ArrowLeft,
   FileSpreadsheet,
   Cloud,
+  CloudOff,
+  RefreshCw,
+  AlertTriangle,
   Menu,
   X,
   Lock,
@@ -23,6 +26,7 @@ import {
 } from 'lucide-react';
 import { getSavedSpreadsheetId } from '../services/googleSheets';
 import { canUserViewModule, isDeveloper } from '../utils/storage';
+import { getSyncStatus, subscribeSyncStatus, SyncStatus } from '../services/firestoreSync';
 
 interface NavbarProps {
   currentUser: UserAccount;
@@ -52,11 +56,17 @@ export const Navbar: React.FC<NavbarProps> = ({
   onSelectModule,
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>(() => getSyncStatus());
 
   const isAdmin = currentUser.role === 'ADMIN';
   const displayName = isAdmin ? 'Developer' : (currentUser.fullName || currentUser.username);
   const tier = currentUser.accountTier || (currentUser.role === 'ADMIN' ? 'DEVELOPER' : 'MEMBER');
   const hasSpreadsheet = !!getSavedSpreadsheetId();
+
+  useEffect(() => {
+    const unsub = subscribeSyncStatus(setSyncStatus);
+    return unsub;
+  }, []);
 
   useEffect(() => {
     if (mobileMenuOpen) {
@@ -68,6 +78,52 @@ export const Navbar: React.FC<NavbarProps> = ({
       document.body.style.overflow = '';
     };
   }, [mobileMenuOpen]);
+
+  const cloudIndicator = (() => {
+    if (!syncStatus.isOnline) {
+      return {
+        label: syncStatus.pendingOutboxCount > 0 ? `Offline (${syncStatus.pendingOutboxCount})` : 'Offline',
+        tone: 'text-rose-300 bg-rose-950/70 hover:bg-rose-500 hover:text-stone-950 border-rose-600/70',
+        mobileTone: 'text-rose-300 bg-rose-950/60 border-rose-700/60',
+        badgeTone: 'text-rose-300',
+        title: `Perangkat sedang offline${syncStatus.pendingOutboxCount > 0 ? ` (${syncStatus.pendingOutboxCount} data menunggu dikirim)` : ''}`,
+      };
+    }
+    if (syncStatus.isSyncing) {
+      return {
+        label: 'Sinkron...',
+        tone: 'text-sky-300 bg-sky-950/70 hover:bg-sky-500 hover:text-stone-950 border-sky-600/70',
+        mobileTone: 'text-sky-300 bg-sky-950/60 border-sky-700/60',
+        badgeTone: 'text-sky-300',
+        title: 'Sedang menyinkronkan data dengan Cloud Firestore',
+      };
+    }
+    if (syncStatus.pendingOutboxCount > 0) {
+      return {
+        label: `Antrean (${syncStatus.pendingOutboxCount})`,
+        tone: 'text-amber-300 bg-amber-950/70 hover:bg-amber-500 hover:text-stone-950 border-amber-500/70',
+        mobileTone: 'text-amber-300 bg-amber-950/60 border-amber-700/60',
+        badgeTone: 'text-amber-300',
+        title: `${syncStatus.pendingOutboxCount} data lokal menunggu dikirim ulang ke Cloud Firestore`,
+      };
+    }
+    if (syncStatus.connected) {
+      return {
+        label: 'Live',
+        tone: 'text-sky-300 bg-sky-950/70 hover:bg-sky-500 hover:text-stone-950 border-sky-600/70',
+        mobileTone: 'text-sky-300 bg-sky-950/60 border-sky-700/60',
+        badgeTone: 'text-emerald-400',
+        title: `Cloud Firestore Terhubung Realtime (Update terakhir: ${syncStatus.lastSyncTime || 'aktif'})`,
+      };
+    }
+    return {
+      label: 'Cek Cloud',
+      tone: 'text-amber-300 bg-amber-950/70 hover:bg-amber-500 hover:text-stone-950 border-amber-600/70',
+      mobileTone: 'text-amber-300 bg-amber-950/60 border-amber-700/60',
+      badgeTone: 'text-amber-300',
+      title: syncStatus.error ? `Gangguan sinkronisasi: ${syncStatus.error}` : 'Klik untuk cek & segarkan koneksi Cloud Firestore',
+    };
+  })();
 
   const getModuleIcon = (id: number) => {
     switch (id) {
@@ -209,16 +265,22 @@ export const Navbar: React.FC<NavbarProps> = ({
                   id="btn-nav-cloud-firestore"
                   type="button"
                   onClick={onOpenCloudSync}
-                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-sky-300 bg-sky-950/70 hover:bg-sky-500 hover:text-stone-950 border border-sky-600/70 transition active:scale-95 shadow-lg shadow-sky-950/40 group relative whitespace-nowrap shrink-0"
-                  title="Cloud Firebase Firestore Terhubung: Realtime Multi-Device & Kapasitas Database"
+                  className={`flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold border transition active:scale-95 shadow-lg group relative whitespace-nowrap shrink-0 ${cloudIndicator.tone}`}
+                  title={cloudIndicator.title}
                 >
-                  <div className="relative">
-                    <Cloud className="w-4 h-4 text-sky-400 group-hover:text-stone-950" />
-                    <span className="absolute -top-0.5 -right-0.5 w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping"></span>
-                  </div>
+                  {!syncStatus.isOnline ? (
+                    <CloudOff className="w-4 h-4 shrink-0" />
+                  ) : syncStatus.isSyncing ? (
+                    <RefreshCw className="w-4 h-4 shrink-0 animate-spin" />
+                  ) : syncStatus.pendingOutboxCount > 0 || !syncStatus.connected ? (
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <Cloud className="w-4 h-4 shrink-0 text-sky-400 group-hover:text-stone-950" />
+                  )}
                   <span>Cloud DB</span>
-                  <span className="inline-flex items-center px-1.5 py-0.2 rounded-full text-[9px] font-black bg-emerald-500 text-stone-950 ml-0.5">
-                    Live
+                  <span aria-hidden="true" className="opacity-60">·</span>
+                  <span className={`font-mono tabular-nums text-[11px] font-bold group-hover:text-stone-950 ${cloudIndicator.badgeTone}`}>
+                    {cloudIndicator.label}
                   </span>
                 </button>
               )}
@@ -369,14 +431,20 @@ export const Navbar: React.FC<NavbarProps> = ({
                       setMobileMenuOpen(false);
                       onOpenCloudSync();
                     }}
-                    className="w-full min-h-[44px] flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold text-sky-300 bg-sky-950/60 border border-sky-700/60 transition"
+                    className={`w-full min-h-[44px] flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold border transition ${cloudIndicator.mobileTone}`}
                   >
                     <span className="flex items-center gap-2.5">
-                      <Cloud className="w-4 h-4 text-sky-400" />
-                      <span>Cloud DB (Realtime)</span>
+                      {!syncStatus.isOnline ? (
+                        <CloudOff className="w-4 h-4 shrink-0" />
+                      ) : syncStatus.isSyncing ? (
+                        <RefreshCw className="w-4 h-4 shrink-0 animate-spin" />
+                      ) : (
+                        <Cloud className="w-4 h-4 shrink-0" />
+                      )}
+                      <span>Cloud DB</span>
                     </span>
-                    <span className="px-2 py-0.5 rounded-full text-[10px] font-black bg-emerald-500 text-stone-950">
-                      Live
+                    <span className={`font-mono tabular-nums text-[11px] font-bold ${cloudIndicator.badgeTone}`}>
+                      {cloudIndicator.label}
                     </span>
                   </button>
                 )}

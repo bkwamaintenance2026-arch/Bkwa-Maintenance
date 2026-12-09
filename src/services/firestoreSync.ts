@@ -1,15 +1,15 @@
-import { 
-  collection, 
-  doc, 
-  setDoc, 
-  deleteDoc, 
-  onSnapshot, 
-  writeBatch, 
+import {
+  collection,
+  doc,
+  setDoc,
+  deleteDoc,
+  onSnapshot,
+  writeBatch,
   getDocs,
   getDoc,
-  serverTimestamp 
+  runTransaction,
 } from 'firebase/firestore';
-import { db, handleFirestoreError, OperationType } from './firebase';
+import { db, handleFirestoreError, OperationType, testConnection } from './firebase';
 
 // Helper sanitasi: Firestore menolak field bernilai `undefined`, ubah ke `null` atau buang
 export function sanitizeForFirestore<T>(data: T): any {
@@ -31,20 +31,83 @@ export function sanitizeForFirestore<T>(data: T): any {
   return data;
 }
 
+const SYNC_OUTBOX_KEY = 'bkwa_sync_outbox_v1';
+const CLOUD_BREAKDOWN_COUNTER_KEY = 'bkwa_cloud_breakdown_counter_v1';
+
+export interface SyncOutboxItem {
+  queueId: string;
+  action: 'UPSERT' | 'DELETE';
+  collectionName: string;
+  docId: string;
+  payload?: any;
+  attempts: number;
+  lastError?: string;
+  queuedAt: string;
+}
+
 export interface SyncStatus {
   connected: boolean;
+  isOnline: boolean;
   isSyncing: boolean;
   lastSyncTime: string | null;
   error: string | null;
   totalSyncedItems: number;
+  pendingOutboxCount: number;
+  lastOutboxFlushAt: string | null;
+}
+
+function safeReadJsonArray<T = any>(storageKey: string): T[] {
+  try {
+    const raw = localStorage.getItem(storageKey);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function safeWriteLocalStorage(storageKey: string, value: string): boolean {
+  try {
+    localStorage.setItem(storageKey, value);
+    return true;
+  } catch (err) {
+    console.warn(`Peringatan penyimpanan lokal [${storageKey}]:`, err);
+    // Coba bebaskan ruang jika QuotaExceededError (misal dari log aktivitas lama)
+    try {
+      const logsRaw = localStorage.getItem('bkwa_activity_logs_v2');
+      if (logsRaw && logsRaw.length > 8000) {
+        const logs = JSON.parse(logsRaw);
+        if (Array.isArray(logs)) {
+          localStorage.setItem('bkwa_activity_logs_v2', JSON.stringify(logs.slice(0, 15)));
+          localStorage.setItem(storageKey, value);
+          return true;
+        }
+      }
+    } catch {
+      // Abaikan jika tetap penuh
+    }
+    return false;
+  }
+}
+
+export function getPendingOutboxItems(): SyncOutboxItem[] {
+  return safeReadJsonArray<SyncOutboxItem>(SYNC_OUTBOX_KEY);
+}
+
+function savePendingOutboxItems(items: SyncOutboxItem[]): void {
+  safeWriteLocalStorage(SYNC_OUTBOX_KEY, JSON.stringify(items));
 }
 
 let currentSyncStatus: SyncStatus = {
-  connected: false,
+  connected: typeof navigator !== 'undefined' ? navigator.onLine : true,
+  isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
   isSyncing: false,
   lastSyncTime: null,
   error: null,
   totalSyncedItems: 0,
+  pendingOutboxCount: typeof window !== 'undefined' ? getPendingOutboxItems().length : 0,
+  lastOutboxFlushAt: null,
 };
 
 const listeners = new Set<(status: SyncStatus) => void>();
@@ -62,8 +125,44 @@ export function subscribeSyncStatus(fn: (status: SyncStatus) => void): () => voi
 }
 
 function updateStatus(updates: Partial<SyncStatus>) {
-  currentSyncStatus = { ...currentSyncStatus, ...updates };
+  currentSyncStatus = {
+    ...currentSyncStatus,
+    ...updates,
+    pendingOutboxCount:
+      updates.pendingOutboxCount !== undefined
+        ? updates.pendingOutboxCount
+        : getPendingOutboxItems().length,
+  };
   listeners.forEach((fn) => fn(currentSyncStatus));
+}
+
+function enqueueOutboxItem(item: Omit<SyncOutboxItem, 'queueId' | 'attempts' | 'queuedAt'>): void {
+  const list = getPendingOutboxItems();
+  const queueId = `${item.collectionName}::${item.docId}`;
+  const idx = list.findIndex((x) => x.queueId === queueId);
+  const nextEntry: SyncOutboxItem = {
+    ...item,
+    queueId,
+    attempts: idx >= 0 ? list[idx].attempts + 1 : 0,
+    queuedAt: new Date().toISOString(),
+  };
+  if (idx >= 0) {
+    list[idx] = nextEntry;
+  } else {
+    list.push(nextEntry);
+  }
+  savePendingOutboxItems(list);
+  updateStatus({ pendingOutboxCount: list.length });
+}
+
+function removeOutboxItem(collectionName: string, docId: string): void {
+  const list = getPendingOutboxItems();
+  const queueId = `${collectionName}::${docId}`;
+  const filtered = list.filter((x) => x.queueId !== queueId);
+  if (filtered.length !== list.length) {
+    savePendingOutboxItems(filtered);
+    updateStatus({ pendingOutboxCount: filtered.length });
+  }
 }
 
 // Helper penentu Document ID deterministik untuk mencegah data ganda (duplikat) di Firestore
@@ -95,8 +194,12 @@ export function getDeterministicDocId(collectionName: string, item: any): string
   }
 
   if (collectionName === 'breakdowns') {
-    const no = (item.noNotifikasi || item.noMaintenanceOrder || item.id || '').toString().trim().replace(/[^a-zA-Z0-9_-]/g, '_');
-    return no ? `bd_${no}` : String(item.id || Date.now());
+    // Prioritaskan _firestoreDocId yang sudah ada atau ID unik permanen record (bd-<timestamp>-<rand>)
+    // agar dua HP yang kebetulan menghasilkan noNotifikasi 26XXXX sama TIDAK saling menimpa di Firestore!
+    if (item._firestoreDocId) return String(item._firestoreDocId).trim();
+    if (item.id) return String(item.id).trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+    const no = (item.noNotifikasi || item.noMaintenanceOrder || '').toString().trim().replace(/[^a-zA-Z0-9_-]/g, '_');
+    return no ? `bd_${no}` : `bd_${Date.now()}`;
   }
 
   if (collectionName === 'p2h_records') {
@@ -176,16 +279,60 @@ export function getDeterministicDocId(collectionName: string, item: any): string
 // Tombstone Tracker: Mencegah data yang telah dihapus di-restore kembali oleh Firestore Listener
 const DELETED_TOMBSTONE_KEY = 'bkwa_deleted_tombstones_v1';
 
+// Bersihkan tombstone lama khusus `breakdowns` yang berbasis nomor notifikasi (26XXXX / bd_26XXXX)
+// agar browser laptop tidak memblokir input baru dari HP lain yang memakai nomor urut yang sama.
+export function sanitizeLegacyBreakdownTombstones(): void {
+  try {
+    const raw = localStorage.getItem(DELETED_TOMBSTONE_KEY);
+    if (!raw) return;
+    const map: Record<string, string[]> = JSON.parse(raw);
+    const list = map['breakdowns'];
+    if (!Array.isArray(list) || list.length === 0) return;
+    const cleaned = list.filter((entry) => {
+      const val = String(entry || '').trim();
+      if (!val) return false;
+      // Buang pola nomor seri 6 digit (misal 260001) atau bd_260001
+      if (/^\d{4,}$/.test(val)) return false;
+      if (/^bd_\d{4,}$/.test(val)) return false;
+      return true;
+    });
+    if (cleaned.length !== list.length) {
+      map['breakdowns'] = cleaned;
+      safeWriteLocalStorage(DELETED_TOMBSTONE_KEY, JSON.stringify(map));
+      console.log(`[Sync] Membersihkan ${list.length - cleaned.length} tombstone nomor seri usang di breakdowns.`);
+    }
+  } catch (e) {
+    console.warn('Error sanitizing breakdown tombstones:', e);
+  }
+}
+
+export function getBreakdownTombstoneCount(): number {
+  try {
+    const raw = localStorage.getItem(DELETED_TOMBSTONE_KEY);
+    if (!raw) return 0;
+    const map: Record<string, string[]> = JSON.parse(raw);
+    return Array.isArray(map['breakdowns']) ? map['breakdowns'].length : 0;
+  } catch {
+    return 0;
+  }
+}
+
 export function recordTombstone(collectionName: string, ids: string[]): void {
   try {
     const raw = localStorage.getItem(DELETED_TOMBSTONE_KEY);
     const map: Record<string, string[]> = raw ? JSON.parse(raw) : {};
     const existing = new Set(map[collectionName] || []);
     ids.forEach((id) => {
-      if (id) existing.add(String(id).trim());
+      const clean = id ? String(id).trim() : '';
+      if (!clean) return;
+      // Untuk breakdowns, jangan pernah simpan nomor seri 26XXXX sebagai tombstone
+      if (collectionName === 'breakdowns' && (/^\d{4,}$/.test(clean) || /^bd_\d{4,}$/.test(clean))) {
+        return;
+      }
+      existing.add(clean);
     });
     map[collectionName] = Array.from(existing);
-    localStorage.setItem(DELETED_TOMBSTONE_KEY, JSON.stringify(map));
+    safeWriteLocalStorage(DELETED_TOMBSTONE_KEY, JSON.stringify(map));
   } catch (e) {
     console.warn('Error saving tombstone:', e);
   }
@@ -199,7 +346,7 @@ export function removeTombstone(collectionName: string, id: string): void {
     if (!map[collectionName]) return;
     const cleanId = String(id).trim();
     map[collectionName] = map[collectionName].filter((x) => x !== cleanId);
-    localStorage.setItem(DELETED_TOMBSTONE_KEY, JSON.stringify(map));
+    safeWriteLocalStorage(DELETED_TOMBSTONE_KEY, JSON.stringify(map));
   } catch (e) {
     console.warn('Error removing tombstone:', e);
   }
@@ -216,12 +363,20 @@ export function isTombstoned(collectionName: string, item: any): boolean {
     const set = new Set(list);
 
     if (item.id && set.has(String(item.id).trim())) return true;
-    if (item._firestoreDocId && set.has(String(item._firestoreDocId).trim())) return true;
 
     if (collectionName === 'breakdowns') {
-      if (item.noNotifikasi && (set.has(String(item.noNotifikasi).trim()) || set.has(`bd_${item.noNotifikasi}`.trim()))) return true;
-      if (item.noMaintenanceOrder && (set.has(String(item.noMaintenanceOrder).trim()) || set.has(`bd_${item.noMaintenanceOrder}`.trim()))) return true;
+      // Hanya cocokkan _firestoreDocId jika bukan pola seri generik bd_26XXXX
+      if (
+        item._firestoreDocId &&
+        !/^bd_\d{4,}$/.test(String(item._firestoreDocId).trim()) &&
+        set.has(String(item._firestoreDocId).trim())
+      ) {
+        return true;
+      }
+      return false;
     }
+
+    if (item._firestoreDocId && set.has(String(item._firestoreDocId).trim())) return true;
     const detId = getDeterministicDocId(collectionName, item);
     if (detId && set.has(detId.trim())) return true;
 
@@ -231,28 +386,61 @@ export function isTombstoned(collectionName: string, item: any): boolean {
   }
 }
 
-// Push 1 item ke koleksi Firestore secara realtime (dengan ID deterministik)
+// Push 1 item ke koleksi Firestore secara realtime (dengan dukungan antrean offline outbox)
 export async function syncItemToFirestore(collectionName: string, rawId: string, data: any): Promise<void> {
   if (!data) return;
-  try {
-    // Jika item ini sebelumnya pernah di-tombstone, hapus tanda tombstone karena user menyimpan baru
-    removeTombstone(collectionName, rawId);
-    if (data.id) removeTombstone(collectionName, data.id);
+  // Jika item ini sebelumnya pernah di-tombstone, hapus tanda tombstone karena user menyimpan baru
+  removeTombstone(collectionName, rawId);
+  if (data.id) removeTombstone(collectionName, data.id);
 
-    const docId = getDeterministicDocId(collectionName, data);
-    removeTombstone(collectionName, docId);
+  const docId = getDeterministicDocId(collectionName, data);
+  removeTombstone(collectionName, docId);
 
-    const docRef = doc(db, collectionName, docId);
-    const cleanData = sanitizeForFirestore({
-      ...data,
-      id: data.id || rawId || docId,
-      _firestoreDocId: docId,
-      _updatedAtServer: new Date().toISOString()
+  const cleanData = sanitizeForFirestore({
+    ...data,
+    id: data.id || rawId || docId,
+    _firestoreDocId: docId,
+    _updatedAtServer: new Date().toISOString(),
+  });
+
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    enqueueOutboxItem({
+      action: 'UPSERT',
+      collectionName,
+      docId,
+      payload: cleanData,
+      lastError: 'Perangkat sedang offline',
     });
+    updateStatus({ isOnline: false, connected: false, error: 'Menunggu koneksi internet' });
+    return;
+  }
+
+  try {
+    const docRef = doc(db, collectionName, docId);
     await setDoc(docRef, cleanData, { merge: true });
-    updateStatus({ connected: true, lastSyncTime: new Date().toLocaleTimeString('id-ID', { hour12: false }) });
+    removeOutboxItem(collectionName, docId);
+    updateStatus({
+      connected: true,
+      isOnline: true,
+      error: null,
+      lastSyncTime: new Date().toLocaleTimeString('id-ID', { hour12: false }),
+    });
   } catch (err) {
-    console.error(`Gagal sync ke Firestore [${collectionName}/${rawId}]:`, err);
+    const errMsg = err instanceof Error ? err.message : String(err);
+    console.error(`Gagal sync ke Firestore [${collectionName}/${docId}], masuk antrean outbox:`, err);
+    enqueueOutboxItem({
+      action: 'UPSERT',
+      collectionName,
+      docId,
+      payload: cleanData,
+      lastError: errMsg,
+    });
+    updateStatus({ connected: false, error: errMsg });
+    if (errMsg.toLowerCase().includes('permission-denied') || errMsg.toLowerCase().includes('insufficient permissions')) {
+      try {
+        handleFirestoreError(err, OperationType.WRITE, `${collectionName}/${docId}`);
+      } catch (_) {}
+    }
   }
 }
 
@@ -291,62 +479,106 @@ export async function batchSyncToFirestore(collectionName: string, items: any[])
       });
       await batch.commit();
     }
-    updateStatus({ connected: true, lastSyncTime: new Date().toLocaleTimeString('id-ID', { hour12: false }) });
+    updateStatus({
+      connected: true,
+      isOnline: true,
+      error: null,
+      lastSyncTime: new Date().toLocaleTimeString('id-ID', { hour12: false }),
+    });
   } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
     console.error(`Gagal batch sync [${collectionName}]:`, err);
+    updateStatus({ connected: false, error: errMsg });
     throw err;
   }
 }
 
 // Hapus 1 item dari Firestore secara permanen dan cegah kemunculan kembali
 export async function deleteItemFromFirestore(collectionName: string, rawId: string, itemData?: any): Promise<void> {
-  try {
-    const candidateDocIds = new Set<string>();
-    if (rawId) {
-      candidateDocIds.add(String(rawId).trim());
-    }
-    if (itemData) {
-      if (itemData.id) candidateDocIds.add(String(itemData.id).trim());
-      if (itemData._firestoreDocId) candidateDocIds.add(String(itemData._firestoreDocId).trim());
-      const detId = getDeterministicDocId(collectionName, itemData);
-      if (detId) candidateDocIds.add(detId.trim());
+  const tombstoneIds = new Set<string>();
+  const deleteTargets = new Set<string>();
 
-      if (collectionName === 'breakdowns') {
-        const notif = (itemData.noNotifikasi || '').toString().trim();
-        const mo = (itemData.noMaintenanceOrder || '').toString().trim();
-        if (notif) {
-          candidateDocIds.add(notif);
-          candidateDocIds.add(`bd_${notif}`);
-          candidateDocIds.add(`bd_${notif.replace(/[^a-zA-Z0-9_-]/g, '_')}`);
-        }
-        if (mo) {
-          candidateDocIds.add(mo);
-          candidateDocIds.add(`bd_${mo}`);
-          candidateDocIds.add(`bd_${mo.replace(/[^a-zA-Z0-9_-]/g, '_')}`);
-        }
-      }
-    } else {
-      if (collectionName === 'breakdowns') {
-        candidateDocIds.add(`bd_${rawId}`);
-        candidateDocIds.add(`bd_${rawId.replace(/[^a-zA-Z0-9_-]/g, '_')}`);
+  if (rawId) {
+    const cleanRaw = String(rawId).trim();
+    tombstoneIds.add(cleanRaw);
+    deleteTargets.add(cleanRaw);
+  }
+
+  if (itemData) {
+    if (itemData.id) {
+      const cleanItemId = String(itemData.id).trim();
+      tombstoneIds.add(cleanItemId);
+      deleteTargets.add(cleanItemId);
+    }
+    if (itemData._firestoreDocId) {
+      const fId = String(itemData._firestoreDocId).trim();
+      deleteTargets.add(fId);
+      if (collectionName !== 'breakdowns' || !/^bd_\d{4,}$/.test(fId)) {
+        tombstoneIds.add(fId);
       }
     }
-
-    // Catat ke daftar tombstone lokal
-    recordTombstone(collectionName, Array.from(candidateDocIds));
-
-    // Hapus dari Firestore untuk seluruh kemungkinan docId
-    for (const docId of candidateDocIds) {
-      try {
-        const docRef = doc(db, collectionName, docId);
-        await deleteDoc(docRef);
-      } catch (e) {
-        console.warn(`deleteDoc notice [${collectionName}/${docId}]:`, e);
+    const detId = getDeterministicDocId(collectionName, itemData);
+    if (detId) {
+      deleteTargets.add(detId.trim());
+      if (collectionName !== 'breakdowns' || !/^bd_\d{4,}$/.test(detId.trim())) {
+        tombstoneIds.add(detId.trim());
       }
     }
-    updateStatus({ connected: true, lastSyncTime: new Date().toLocaleTimeString('id-ID', { hour12: false }) });
-  } catch (err) {
-    console.error(`Gagal hapus di Firestore [${collectionName}/${rawId}]:`, err);
+    if (collectionName === 'breakdowns') {
+      // Hapus juga kemungkinan docId legacy di Firestore jika doc tsb memang milik item ini
+      const notif = (itemData.noNotifikasi || '').toString().trim();
+      if (notif && !itemData._firestoreDocId) {
+        deleteTargets.add(`bd_${notif.replace(/[^a-zA-Z0-9_-]/g, '_')}`);
+      }
+    }
+  } else if (collectionName !== 'breakdowns') {
+    deleteTargets.add(rawId);
+  }
+
+  // Catat ke daftar tombstone lokal (berbasis ID unik agar tidak memblokir nomor baru di perangkat lain)
+  recordTombstone(collectionName, Array.from(tombstoneIds));
+
+  // Jika ada UPSERT tertunda di outbox untuk target ini, hapus dari outbox
+  deleteTargets.forEach((docId) => removeOutboxItem(collectionName, docId));
+
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    deleteTargets.forEach((docId) => {
+      enqueueOutboxItem({
+        action: 'DELETE',
+        collectionName,
+        docId,
+        lastError: 'Menunggu online untuk menghapus di Cloud',
+      });
+    });
+    updateStatus({ isOnline: false, connected: false });
+    return;
+  }
+
+  let anyError = false;
+  for (const docId of deleteTargets) {
+    try {
+      const docRef = doc(db, collectionName, docId);
+      await deleteDoc(docRef);
+    } catch (e) {
+      anyError = true;
+      const errMsg = e instanceof Error ? e.message : String(e);
+      console.warn(`deleteDoc notice [${collectionName}/${docId}]:`, e);
+      enqueueOutboxItem({
+        action: 'DELETE',
+        collectionName,
+        docId,
+        lastError: errMsg,
+      });
+    }
+  }
+
+  if (!anyError) {
+    updateStatus({
+      connected: true,
+      isOnline: true,
+      error: null,
+      lastSyncTime: new Date().toLocaleTimeString('id-ID', { hour12: false }),
+    });
   }
 }
 
@@ -367,6 +599,43 @@ function getEntityTimestampMs(item: any): number {
     if (!isNaN(ms)) return ms;
   }
   return 0;
+}
+
+function mergeBreakdownRecords(existing: any, incoming: any): any {
+  const existingTs = getEntityTimestampMs(existing);
+  const incomingTs = getEntityTimestampMs(incoming);
+  const newer = incomingTs >= existingTs ? incoming : existing;
+  const older = incomingTs >= existingTs ? existing : incoming;
+
+  // Gabungkan riwayatUpdate berdasarkan id atau createdAt+tanggal agar tidak ada update harian dari 2 HP yang hilang
+  const historyMap = new Map<string, any>();
+  const addHistory = (arr: any[]) => {
+    if (!Array.isArray(arr)) return;
+    arr.forEach((h, idx) => {
+      if (!h) return;
+      const hKey = String(h.id || h.createdAt || `${h.tanggal || ''}_${h.jamStart || ''}_${h.detailPekerjaan || h.detailKerusakan || idx}`);
+      if (historyMap.has(hKey)) {
+        historyMap.set(hKey, { ...historyMap.get(hKey), ...h });
+      } else {
+        historyMap.set(hKey, h);
+      }
+    });
+  };
+  addHistory(older?.riwayatUpdate);
+  addHistory(newer?.riwayatUpdate);
+
+  const mergedHistory = Array.from(historyMap.values()).sort((a, b) => {
+    const ka = String(a?.createdAt || `${a?.startJob || a?.tanggal || ''}T${a?.jamStart || '00:00'}`);
+    const kb = String(b?.createdAt || `${b?.startJob || b?.tanggal || ''}T${b?.jamStart || '00:00'}`);
+    return kb.localeCompare(ka);
+  });
+
+  return {
+    ...older,
+    ...newer,
+    _firestoreDocId: newer?._firestoreDocId || older?._firestoreDocId,
+    riwayatUpdate: mergedHistory.length > 0 ? mergedHistory : (newer?.riwayatUpdate || older?.riwayatUpdate || []),
+  };
 }
 
 function mergeByRecency(existing: any, incoming: any): any {
@@ -496,14 +765,25 @@ export function deduplicateEntityList(collectionName: string, list: any[]): any[
   }
 
   if (collectionName === 'breakdowns') {
-    const map = new Map<string, any>();
+    // Deduplikasi aman: utamakan ID unik record / _firestoreDocId agar dua HP yang bentrok noNotifikasi 26XXXX
+    // TIDAK saling menimpa atau menghilangkan laporan satu sama lain!
+    const byId = new Map<string, any>();
     list.forEach((item) => {
       if (!item) return;
-      const key = (item.noNotifikasi || item.noMaintenanceOrder || item.id || '').toString().trim();
+      const unitNorm = (item.noUnit || '').toString().toLowerCase().replace(/[^a-z0-9]/g, '');
+      const key = item.id
+        ? `id_${String(item.id).trim()}`
+        : item._firestoreDocId
+        ? `fdoc_${String(item._firestoreDocId).trim()}`
+        : `legacy_${String(item.noNotifikasi || item.noMaintenanceOrder || '').trim()}_${unitNorm}_${item.tanggal || ''}`;
       if (!key) return;
-      map.set(key, item);
+      if (byId.has(key)) {
+        byId.set(key, mergeBreakdownRecords(byId.get(key), item));
+      } else {
+        byId.set(key, item);
+      }
     });
-    return Array.from(map.values());
+    return Array.from(byId.values());
   }
 
   if (collectionName === 'p2h_records') {
@@ -727,8 +1007,188 @@ export function clearLocalModules124Keep3(): void {
   }
 }
 
-// Jalankan pembersihan awal saat script dimuat
+// Jalankan pembersihan awal & sanitasi tombstone breakdown usang saat script dimuat
+sanitizeLegacyBreakdownTombstones();
 cleanLocalDuplicates();
+
+// ===================== CLOUD COUNTER BREAKDOWN (26XXXX TERPUSAT) =====================
+export function getCachedCloudBreakdownCounter(year2Digits: string): number {
+  try {
+    const raw = localStorage.getItem(CLOUD_BREAKDOWN_COUNTER_KEY);
+    if (!raw) return 0;
+    const parsed = JSON.parse(raw);
+    const val = Number(parsed?.byYear?.[year2Digits] || 0);
+    return isNaN(val) ? 0 : val;
+  } catch {
+    return 0;
+  }
+}
+
+export function updateCachedCloudBreakdownCounter(year2Digits: string, serialNum: number): void {
+  try {
+    const raw = localStorage.getItem(CLOUD_BREAKDOWN_COUNTER_KEY);
+    const parsed = raw ? JSON.parse(raw) : { byYear: {} };
+    const prev = Number(parsed?.byYear?.[year2Digits] || 0);
+    if (serialNum > prev) {
+      parsed.byYear = { ...(parsed.byYear || {}), [year2Digits]: serialNum };
+      parsed.updatedAt = new Date().toISOString();
+      safeWriteLocalStorage(CLOUD_BREAKDOWN_COUNTER_KEY, JSON.stringify(parsed));
+    }
+  } catch {
+    // Abaikan error storage
+  }
+}
+
+function getMaxBreakdownSerialFromList(records: any[], year2Digits: string, excludeId?: string): number {
+  let maxVal = 0;
+  records.forEach((r) => {
+    if (!r || (excludeId && r.id === excludeId)) return;
+    const candidates = [r.noNotifikasi, r.noMaintenanceOrder];
+    candidates.forEach((c) => {
+      const str = String(c || '').trim();
+      if (str.startsWith(year2Digits) && str.length >= 6) {
+        const suffix = parseInt(str.slice(year2Digits.length), 10);
+        if (!isNaN(suffix) && suffix > maxVal) maxVal = suffix;
+      }
+    });
+  });
+  return maxVal;
+}
+
+export async function syncBreakdownCounterFromCloud(): Promise<void> {
+  try {
+    const snap = await getDoc(doc(db, 'settings', 'breakdown_counter'));
+    if (snap.exists()) {
+      const data = snap.data();
+      safeWriteLocalStorage(CLOUD_BREAKDOWN_COUNTER_KEY, JSON.stringify(data));
+    }
+  } catch (e) {
+    console.warn('Notice membaca settings/breakdown_counter:', e);
+  }
+}
+
+// Reservasi nomor 26XXXX secara atomik di Firestore untuk Breakdown baru agar 2 HP tidak bentrok nomor urut
+export async function syncNewBreakdownWithCloudCounter(newRecord: any, year2Digits: string): Promise<void> {
+  if (!newRecord) return;
+
+  const rawNo = String(newRecord.noNotifikasi || newRecord.noMaintenanceOrder || '').trim();
+  const localSerial = rawNo.startsWith(year2Digits) ? parseInt(rawNo.slice(year2Digits.length), 10) || 1 : 1;
+
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    await syncItemToFirestore('breakdowns', newRecord.id, newRecord);
+    return;
+  }
+
+  let finalRecord = { ...newRecord };
+  try {
+    const counterRef = doc(db, 'settings', 'breakdown_counter');
+    const localBreakdowns = safeReadJsonArray('bkwa_breakdown_records_v1');
+    const maxLocalOther = getMaxBreakdownSerialFromList(localBreakdowns, year2Digits, newRecord.id);
+
+    const assignedSerial = await runTransaction(db, async (tx) => {
+      const snap = await tx.get(counterRef);
+      const data = snap.exists() ? snap.data() : {};
+      const cloudCurrent = Number(data?.byYear?.[year2Digits] || 0);
+      const nextSerial = Math.max(cloudCurrent + 1, localSerial, maxLocalOther + 1);
+      tx.set(
+        counterRef,
+        {
+          byYear: {
+            ...(data?.byYear || {}),
+            [year2Digits]: nextSerial,
+          },
+          updatedAt: new Date().toISOString(),
+        },
+        { merge: true }
+      );
+      return nextSerial;
+    });
+
+    updateCachedCloudBreakdownCounter(year2Digits, assignedSerial);
+    localStorage.setItem('bkwa_breakdown_counter_v1', String(assignedSerial));
+
+    const assignedNo = `${year2Digits}${String(assignedSerial).padStart(4, '0')}`;
+    if (assignedNo !== rawNo) {
+      finalRecord = {
+        ...newRecord,
+        noNotifikasi: assignedNo,
+        noMaintenanceOrder: assignedNo,
+        updatedAt: new Date().toISOString(),
+      };
+      // Perbarui catatan lokal dengan nomor resmi anti-bentrok
+      const list = safeReadJsonArray('bkwa_breakdown_records_v1');
+      const idx = list.findIndex((r: any) => r?.id === newRecord.id);
+      if (idx !== -1) {
+        list[idx] = finalRecord;
+        safeWriteLocalStorage('bkwa_breakdown_records_v1', JSON.stringify(list));
+      }
+    }
+  } catch (err) {
+    console.warn('Cloud counter transaction fallback (tetap simpan breakdown via sync/outbox):', err);
+  }
+
+  await syncItemToFirestore('breakdowns', finalRecord.id, finalRecord);
+  window.dispatchEvent(new CustomEvent('bkwa-firestore-synced', { detail: { collection: 'breakdowns' } }));
+}
+
+// ===================== FLUSH OUTBOX OTOMATIS =====================
+let isFlushingOutbox = false;
+
+export async function flushSyncOutbox(): Promise<{ processed: number; remaining: number }> {
+  if (isFlushingOutbox) {
+    return { processed: 0, remaining: getPendingOutboxItems().length };
+  }
+  const queue = getPendingOutboxItems();
+  if (queue.length === 0) {
+    return { processed: 0, remaining: 0 };
+  }
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    updateStatus({ isOnline: false, connected: false, pendingOutboxCount: queue.length });
+    return { processed: 0, remaining: queue.length };
+  }
+
+  isFlushingOutbox = true;
+  updateStatus({ isSyncing: true, isOnline: true });
+  let processed = 0;
+  const remainingList: SyncOutboxItem[] = [];
+
+  for (const item of queue) {
+    try {
+      const docRef = doc(db, item.collectionName, item.docId);
+      if (item.action === 'DELETE') {
+        await deleteDoc(docRef);
+      } else if (item.payload) {
+        await setDoc(docRef, sanitizeForFirestore(item.payload), { merge: true });
+      }
+      processed++;
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      remainingList.push({
+        ...item,
+        attempts: (item.attempts || 0) + 1,
+        lastError: errMsg,
+      });
+    }
+  }
+
+  savePendingOutboxItems(remainingList);
+  isFlushingOutbox = false;
+
+  updateStatus({
+    isSyncing: false,
+    connected: remainingList.length === 0,
+    pendingOutboxCount: remainingList.length,
+    lastOutboxFlushAt: new Date().toLocaleTimeString('id-ID', { hour12: false }),
+    lastSyncTime: processed > 0 ? new Date().toLocaleTimeString('id-ID', { hour12: false }) : currentSyncStatus.lastSyncTime,
+    error: remainingList.length > 0 ? remainingList[0].lastError || 'Sebagian antrean gagal dikirim' : null,
+  });
+
+  if (processed > 0) {
+    window.dispatchEvent(new CustomEvent('bkwa-firestore-synced', { detail: { action: 'flushOutbox', processed } }));
+  }
+
+  return { processed, remaining: remainingList.length };
+}
 
 // Unggah SEMUA modul (Modul 1 s/d Modul 7 lengkap) ke Cloud Firestore secara menyeluruh
 export async function uploadAllLocalDataToFirestore(): Promise<{ success: boolean; message: string; count: number }> {
@@ -842,22 +1302,42 @@ export async function downloadAllFirestoreDataToLocal(): Promise<{
   let totalCount = 0;
   const breakdown: Record<string, number> = {};
 
+  // Bersihkan dulu tombstone usang nomor 26XXXX sebelum menarik data
+  sanitizeLegacyBreakdownTombstones();
+
+  // Kirim antrean tertunda dulu jika sedang online
+  if (typeof navigator === 'undefined' || navigator.onLine) {
+    await flushSyncOutbox();
+  }
+
+  const pendingOutbox = getPendingOutboxItems();
+
   const pullCollection = async (collectionName: string, localStorageKey: string, entityType: string) => {
     try {
       const snap = await getDocs(collection(db, collectionName));
       const docsData: any[] = [];
-      snap.forEach((d) => docsData.push(d.data()));
+      snap.forEach((d) => docsData.push({ ...d.data(), _firestoreDocId: d.id }));
       breakdown[collectionName] = docsData.length;
 
-      if (docsData.length > 0) {
-        const localRaw = localStorage.getItem(localStorageKey);
-        const localData = localRaw ? JSON.parse(localRaw) : [];
-        const combined = [...(Array.isArray(localData) ? localData : []), ...docsData];
+      const localData = safeReadJsonArray(localStorageKey);
+      // Pertahankan item lokal yang sedang menunggu dikirim di outbox agar tidak terhapus sebelum sempat diunggah
+      const pendingUpserts = pendingOutbox
+        .filter((q) => q.collectionName === collectionName && q.action === 'UPSERT' && q.payload)
+        .map((q) => q.payload);
+
+      if (docsData.length > 0 || pendingUpserts.length > 0) {
+        const combined = [...localData, ...docsData, ...pendingUpserts];
         const deduped = deduplicateEntityList(entityType, combined).filter(
           (item) => !isTombstoned(collectionName, item)
         );
-        localStorage.setItem(localStorageKey, JSON.stringify(deduped));
+        safeWriteLocalStorage(localStorageKey, JSON.stringify(deduped));
         totalCount += deduped.length;
+
+        if (collectionName === 'breakdowns') {
+          const y2 = String(new Date().getFullYear()).slice(-2);
+          const maxCloud = getMaxBreakdownSerialFromList(deduped, y2);
+          if (maxCloud > 0) updateCachedCloudBreakdownCounter(y2, maxCloud);
+        }
       }
     } catch (e) {
       console.warn(`Gagal menarik koleksi ${collectionName}:`, e);
@@ -915,20 +1395,24 @@ export async function downloadAllFirestoreDataToLocal(): Promise<{
     await pullCollection('master_parts', 'bkwa_master_parts_v1', 'master_parts');
     await pullCollection('rpl_packages', 'bkwa_rpl_packages_v1', 'rpl_packages');
 
-    // 11. Settings: Kalender Tanggal Merah (Modul 2)
+    // 11. Settings: Kalender Tanggal Merah (Modul 2) & Counter Breakdown (Modul 3)
     try {
       const holidaySnap = await getDoc(doc(db, 'settings', 'national_holidays_config'));
       if (holidaySnap.exists()) {
         const data = holidaySnap.data();
-        localStorage.setItem('bkwa_holiday_calendar_v1', JSON.stringify(data));
+        safeWriteLocalStorage('bkwa_holiday_calendar_v1', JSON.stringify(data));
       }
     } catch (e) {
       console.warn('Gagal menarik settings/national_holidays_config:', e);
     }
 
+    await syncBreakdownCounterFromCloud();
+
     updateStatus({
       connected: true,
+      isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
       isSyncing: false,
+      error: null,
       lastSyncTime: new Date().toLocaleTimeString('id-ID', { hour12: false }),
       totalSyncedItems: totalCount,
     });
@@ -943,12 +1427,131 @@ export async function downloadAllFirestoreDataToLocal(): Promise<{
     };
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : String(err);
-    updateStatus({ isSyncing: false, error: errMsg });
+    updateStatus({ isSyncing: false, connected: false, error: errMsg });
     return {
       success: false,
       message: `Gagal menarik data dari Firestore: ${errMsg}`,
       count: totalCount,
       breakdown,
+    };
+  }
+}
+
+// Tarik cepat khusus Modul 3 Breakdown + flush outbox (tombol Sinkronkan Sekarang di Modul 3)
+export async function syncBreakdownsNow(): Promise<{
+  success: boolean;
+  count: number;
+  flushed: number;
+  message: string;
+}> {
+  updateStatus({ isSyncing: true, error: null });
+  sanitizeLegacyBreakdownTombstones();
+  try {
+    const flushRes = await flushSyncOutbox();
+    await syncBreakdownCounterFromCloud();
+    const snap = await getDocs(collection(db, 'breakdowns'));
+    const docsData: any[] = [];
+    snap.forEach((d) => docsData.push({ ...d.data(), _firestoreDocId: d.id }));
+
+    const pendingUpserts = getPendingOutboxItems()
+      .filter((q) => q.collectionName === 'breakdowns' && q.action === 'UPSERT' && q.payload)
+      .map((q) => q.payload);
+    const localData = safeReadJsonArray('bkwa_breakdown_records_v1');
+
+    const combined = [...localData, ...docsData, ...pendingUpserts];
+    const deduped = deduplicateEntityList('breakdowns', combined).filter(
+      (item) => !isTombstoned('breakdowns', item)
+    );
+    safeWriteLocalStorage('bkwa_breakdown_records_v1', JSON.stringify(deduped));
+
+    const y2 = String(new Date().getFullYear()).slice(-2);
+    const maxCloud = getMaxBreakdownSerialFromList(deduped, y2);
+    if (maxCloud > 0) updateCachedCloudBreakdownCounter(y2, maxCloud);
+
+    updateStatus({
+      connected: true,
+      isOnline: true,
+      isSyncing: false,
+      error: null,
+      lastSyncTime: new Date().toLocaleTimeString('id-ID', { hour12: false }),
+    });
+    window.dispatchEvent(new CustomEvent('bkwa-firestore-synced', { detail: { collection: 'breakdowns', action: 'syncNow' } }));
+
+    return {
+      success: true,
+      count: deduped.length,
+      flushed: flushRes.processed,
+      message: `Sinkronisasi selesai: ${deduped.length} data Breakdown aktif di Cloud${flushRes.processed > 0 ? `, ${flushRes.processed} antrean terkirim` : ''}.`,
+    };
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    updateStatus({ isSyncing: false, connected: false, error: errMsg });
+    return {
+      success: false,
+      count: safeReadJsonArray('bkwa_breakdown_records_v1').length,
+      flushed: 0,
+      message: `Gagal sinkronisasi Cloud: ${errMsg}`,
+    };
+  }
+}
+
+// Pemulihan paksa khusus Laptop: hapus seluruh tombstone & cache lokal Breakdown, lalu tarik bersih dari Firestore
+export async function clearBreakdownTombstonesAndForcePull(): Promise<{
+  success: boolean;
+  count: number;
+  message: string;
+}> {
+  updateStatus({ isSyncing: true, error: null });
+  try {
+    // 1. Kosongkan daftar tombstone lokal khusus breakdowns
+    const rawTomb = localStorage.getItem(DELETED_TOMBSTONE_KEY);
+    if (rawTomb) {
+      const map: Record<string, string[]> = JSON.parse(rawTomb);
+      delete map['breakdowns'];
+      safeWriteLocalStorage(DELETED_TOMBSTONE_KEY, JSON.stringify(map));
+    }
+
+    // 2. Kirim outbox yang mungkin belum terkirim lebih dulu
+    await flushSyncOutbox();
+
+    // 3. Tarik data asli langsung dari Firestore (abaikan cache breakdown lokal lama kecuali yg masih ada di outbox)
+    const snap = await getDocs(collection(db, 'breakdowns'));
+    const docsData: any[] = [];
+    snap.forEach((d) => docsData.push({ ...d.data(), _firestoreDocId: d.id }));
+
+    const pendingUpserts = getPendingOutboxItems()
+      .filter((q) => q.collectionName === 'breakdowns' && q.action === 'UPSERT' && q.payload)
+      .map((q) => q.payload);
+
+    const cleanList = deduplicateEntityList('breakdowns', [...docsData, ...pendingUpserts]);
+    safeWriteLocalStorage('bkwa_breakdown_records_v1', JSON.stringify(cleanList));
+
+    await syncBreakdownCounterFromCloud();
+    const y2 = String(new Date().getFullYear()).slice(-2);
+    const maxCloud = getMaxBreakdownSerialFromList(cleanList, y2);
+    if (maxCloud > 0) updateCachedCloudBreakdownCounter(y2, maxCloud);
+
+    updateStatus({
+      connected: true,
+      isOnline: true,
+      isSyncing: false,
+      error: null,
+      lastSyncTime: new Date().toLocaleTimeString('id-ID', { hour12: false }),
+    });
+    window.dispatchEvent(new CustomEvent('bkwa-firestore-synced', { detail: { collection: 'breakdowns', action: 'forcePull' } }));
+
+    return {
+      success: true,
+      count: cleanList.length,
+      message: `Berhasil memulihkan ${cleanList.length} data Breakdown bersih langsung dari Cloud Firestore!`,
+    };
+  } catch (err) {
+    const errMsg = err instanceof Error ? err.message : String(err);
+    updateStatus({ isSyncing: false, connected: false, error: errMsg });
+    return {
+      success: false,
+      count: 0,
+      message: `Gagal memulihkan data Breakdown dari Cloud: ${errMsg}`,
     };
   }
 }
@@ -1018,40 +1621,55 @@ export function setupRealtimeFirestoreListeners(onUpdateCallback?: (collection: 
       const unsub = onSnapshot(
         colRef,
         (snapshot) => {
-          if (snapshot.empty && !localStorage.getItem(localStorageKey)) return;
-          
-          const docsData: any[] = [];
-          snapshot.forEach((docSnap) => {
-            docsData.push(docSnap.data());
-          });
-
-          if (docsData.length > 0) {
-            // Ambil data lokal saat ini
-            const localRaw = localStorage.getItem(localStorageKey);
-            const localData = localRaw ? JSON.parse(localRaw) : [];
-            
-            // Gabungkan data Firestore ke data lokal dengan deduplikasi cerdas & buang item yang sudah dihapus
-            const combined = [...(Array.isArray(localData) ? localData : []), ...docsData];
-            const deduped = deduplicateEntityList(entityType, combined).filter(
-              (item) => !isTombstoned(collectionName, item)
-            );
-
-            localStorage.setItem(localStorageKey, JSON.stringify(deduped));
-            
-            updateStatus({ 
-              connected: true, 
-              lastSyncTime: new Date().toLocaleTimeString('id-ID', { hour12: false }),
-              totalSyncedItems: deduped.length
+          try {
+            const docsData: any[] = [];
+            snapshot.forEach((docSnap) => {
+              docsData.push({ ...docSnap.data(), _firestoreDocId: docSnap.id });
             });
 
-            if (onUpdateCallback) {
-              onUpdateCallback(collectionName);
+            const pendingUpserts = getPendingOutboxItems()
+              .filter((q) => q.collectionName === collectionName && q.action === 'UPSERT' && q.payload)
+              .map((q) => q.payload);
+
+            if (docsData.length === 0 && pendingUpserts.length === 0 && !localStorage.getItem(localStorageKey)) {
+              return;
             }
-            window.dispatchEvent(new CustomEvent('bkwa-firestore-synced', { detail: { collection: collectionName } }));
+
+            if (docsData.length > 0 || pendingUpserts.length > 0) {
+              const localData = safeReadJsonArray(localStorageKey);
+              const combined = [...localData, ...docsData, ...pendingUpserts];
+              const deduped = deduplicateEntityList(entityType, combined).filter(
+                (item) => !isTombstoned(collectionName, item)
+              );
+
+              safeWriteLocalStorage(localStorageKey, JSON.stringify(deduped));
+
+              if (collectionName === 'breakdowns') {
+                const y2 = String(new Date().getFullYear()).slice(-2);
+                const maxCloud = getMaxBreakdownSerialFromList(deduped, y2);
+                if (maxCloud > 0) updateCachedCloudBreakdownCounter(y2, maxCloud);
+              }
+
+              updateStatus({
+                connected: true,
+                isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
+                error: null,
+                lastSyncTime: new Date().toLocaleTimeString('id-ID', { hour12: false }),
+                totalSyncedItems: deduped.length,
+              });
+
+              if (onUpdateCallback) {
+                onUpdateCallback(collectionName);
+              }
+              window.dispatchEvent(new CustomEvent('bkwa-firestore-synced', { detail: { collection: collectionName } }));
+            }
+          } catch (snapshotProcessErr) {
+            console.warn(`Error memproses snapshot [${collectionName}]:`, snapshotProcessErr);
           }
         },
         (error) => {
           console.warn(`Firestore listener notice pada [${collectionName}]:`, error);
+          updateStatus({ connected: false, error: error.message });
           if (error.code === 'permission-denied') {
             try {
               handleFirestoreError(error, OperationType.LIST, collectionName);
@@ -1122,7 +1740,7 @@ export function setupRealtimeFirestoreListeners(onUpdateCallback?: (collection: 
       doc(db, 'settings', 'national_holidays_config'),
       (docSnap) => {
         if (docSnap.exists()) {
-          localStorage.setItem('bkwa_holiday_calendar_v1', JSON.stringify(docSnap.data()));
+          safeWriteLocalStorage('bkwa_holiday_calendar_v1', JSON.stringify(docSnap.data()));
           if (onUpdateCallback) onUpdateCallback('settings');
           window.dispatchEvent(new CustomEvent('bkwa-firestore-synced', { detail: { collection: 'settings' } }));
         }
@@ -1136,7 +1754,67 @@ export function setupRealtimeFirestoreListeners(onUpdateCallback?: (collection: 
     console.warn('Gagal subscribe settings/national_holidays_config:', e);
   }
 
+  // 12. Settings: Counter Terpusat Breakdown 26XXXX
+  try {
+    const counterUnsub = onSnapshot(
+      doc(db, 'settings', 'breakdown_counter'),
+      (docSnap) => {
+        if (docSnap.exists()) {
+          safeWriteLocalStorage(CLOUD_BREAKDOWN_COUNTER_KEY, JSON.stringify(docSnap.data()));
+        }
+      },
+      (err) => {
+        console.warn('Firestore listener notice pada [settings/breakdown_counter]:', err);
+      }
+    );
+    unsubscribes.push(counterUnsub);
+  } catch (e) {
+    console.warn('Gagal subscribe settings/breakdown_counter:', e);
+  }
+
   return () => {
     unsubscribes.forEach((unsub) => unsub());
+  };
+}
+
+// Lifecycle otomatis: pantau event online/offline, fokus tab (visibilitychange), & retry antrean outbox jika ada
+export function startAutoSyncLifecycle(onSynced?: () => void): () => void {
+  const handleOnline = async () => {
+    updateStatus({ isOnline: true });
+    await testConnection();
+    await flushSyncOutbox();
+    await syncBreakdownsNow();
+    if (onSynced) onSynced();
+  };
+
+  const handleOffline = () => {
+    updateStatus({ isOnline: false, connected: false, error: 'Perangkat sedang offline' });
+  };
+
+  const handleVisibilityChange = async () => {
+    if (document.visibilityState === 'visible' && navigator.onLine) {
+      await flushSyncOutbox();
+      await syncBreakdownsNow();
+      if (onSynced) onSynced();
+    }
+  };
+
+  window.addEventListener('online', handleOnline);
+  window.addEventListener('offline', handleOffline);
+  document.addEventListener('visibilitychange', handleVisibilityChange);
+
+  // Interval ringan 20 detik HANYA mengirim jika ada item tertunda di outbox
+  const retryInterval = window.setInterval(async () => {
+    if (navigator.onLine && getPendingOutboxItems().length > 0) {
+      await flushSyncOutbox();
+      if (onSynced) onSynced();
+    }
+  }, 20000);
+
+  return () => {
+    window.removeEventListener('online', handleOnline);
+    window.removeEventListener('offline', handleOffline);
+    document.removeEventListener('visibilitychange', handleVisibilityChange);
+    window.clearInterval(retryInterval);
   };
 }

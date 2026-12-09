@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   AssetUnit, 
   BreakdownRecord, 
@@ -15,7 +15,8 @@ import { DashboardMaintenanceSubView } from './DashboardMaintenanceSubView';
 import { DetailBreakdownHistorySubView } from './DetailBreakdownHistorySubView';
 import { ActiveBreakdownMonitoringSubView } from './ActiveBreakdownMonitoringSubView';
 import { HmKmMonitoringSubView } from './HmKmMonitoringSubView';
-import { Wrench, BarChart3, ArrowLeft, History, Clock, Gauge } from 'lucide-react';
+import { Wrench, BarChart3, ArrowLeft, History, Clock, Gauge, Cloud, CloudOff, RefreshCw } from 'lucide-react';
+import { getSyncStatus, subscribeSyncStatus, syncBreakdownsNow, SyncStatus } from '../../services/firestoreSync';
 
 interface MaintenanceDatabaseViewProps {
   units: AssetUnit[];
@@ -79,6 +80,24 @@ export const MaintenanceDatabaseView: React.FC<MaintenanceDatabaseViewProps> = (
 
   // Target record ID yang dipilih dari Input BD / History untuk dibuka & diexpand langsung di Dashboard Maintenance
   const [selectedBreakdownIdForUpdate, setSelectedBreakdownIdForUpdate] = useState<string | null>(null);
+  const [syncStatus, setSyncStatus] = useState<SyncStatus>(() => getSyncStatus());
+  const [isManualSyncing, setIsManualSyncing] = useState(false);
+  const [syncNotice, setSyncNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    const unsub = subscribeSyncStatus(setSyncStatus);
+    return unsub;
+  }, []);
+
+  const handleSyncBreakdownsNow = async () => {
+    if (isManualSyncing) return;
+    setIsManualSyncing(true);
+    setSyncNotice(null);
+    const res = await syncBreakdownsNow();
+    setIsManualSyncing(false);
+    setSyncNotice(res.message);
+    window.setTimeout(() => setSyncNotice(null), 4000);
+  };
 
   // Hitung unit aktif breakdown (semua unit yang belum READY)
   const activeBreakdownCount = React.useMemo(() => {
@@ -102,21 +121,92 @@ export const MaintenanceDatabaseView: React.FC<MaintenanceDatabaseViewProps> = (
 
   return (
     <div className="space-y-6">
-      {/* Top Back to Main Menu */}
-      {onBackToMainMenu && (
-        <div className="flex items-center justify-between">
+      {/* Top Back to Main Menu & Real-Time Cloud Sync Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {onBackToMainMenu ? (
           <button
             id="btn-back-to-menu-modul3"
             type="button"
             onClick={onBackToMainMenu}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-stone-900 border border-stone-800 text-amber-400 hover:text-amber-300 text-xs font-mono font-bold transition shadow"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-stone-900 border border-stone-800 text-amber-400 hover:text-amber-300 text-xs font-mono font-bold transition shadow whitespace-nowrap shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>← Kembali ke Menu Utama</span>
+            <span>Kembali ke Menu Utama</span>
           </button>
+        ) : (
           <span className="text-[11px] font-mono text-stone-500">
             Modul 3: Database &amp; Dashboard Maintenance
           </span>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2.5 text-xs">
+          <div className="flex items-center gap-2 text-stone-400">
+            {!syncStatus.isOnline ? (
+              <CloudOff className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+            ) : syncStatus.isSyncing || isManualSyncing ? (
+              <RefreshCw className="w-3.5 h-3.5 text-sky-400 animate-spin shrink-0" />
+            ) : (
+              <Cloud className={`w-3.5 h-3.5 shrink-0 ${syncStatus.connected ? 'text-emerald-400' : 'text-amber-400'}`} />
+            )}
+            <span
+              className={`font-semibold whitespace-nowrap ${
+                !syncStatus.isOnline
+                  ? 'text-rose-300'
+                  : syncStatus.pendingOutboxCount > 0
+                  ? 'text-amber-300'
+                  : syncStatus.connected
+                  ? 'text-emerald-300'
+                  : 'text-amber-300'
+              }`}
+            >
+              {!syncStatus.isOnline
+                ? 'Perangkat Offline'
+                : syncStatus.isSyncing || isManualSyncing
+                ? 'Menyinkronkan Cloud...'
+                : syncStatus.pendingOutboxCount > 0
+                ? `Antrean Kirim (${syncStatus.pendingOutboxCount})`
+                : syncStatus.connected
+                ? 'Cloud Live'
+                : 'Menunggu Cloud'}
+            </span>
+            <span aria-hidden="true" className="text-stone-600">·</span>
+            <span className="font-mono tabular-nums text-[11px] text-stone-400 whitespace-nowrap">
+              {breakdowns.length} MO
+            </span>
+            {syncStatus.lastSyncTime && (
+              <>
+                <span aria-hidden="true" className="text-stone-600 hidden sm:inline">·</span>
+                <span className="font-mono tabular-nums text-[11px] text-stone-400 hidden sm:inline whitespace-nowrap">
+                  Update {syncStatus.lastSyncTime}
+                </span>
+              </>
+            )}
+          </div>
+
+          <button
+            id="btn-modul3-sync-now"
+            type="button"
+            onClick={handleSyncBreakdownsNow}
+            disabled={isManualSyncing}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-stone-900 hover:bg-stone-800 border border-stone-700 text-stone-200 text-xs font-semibold transition whitespace-nowrap shrink-0 disabled:opacity-50"
+            title="Kirim antrean tertunda dan tarik data Breakdown terbaru dari Cloud Firestore"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 text-sky-400 ${isManualSyncing ? 'animate-spin' : ''}`} />
+            <span>Sinkronkan</span>
+          </button>
+        </div>
+      </div>
+
+      {syncNotice && (
+        <div className="px-4 py-2.5 rounded-xl bg-stone-900 border border-stone-700 text-xs text-stone-200 flex items-center justify-between">
+          <span>{syncNotice}</span>
+          <button
+            type="button"
+            onClick={() => setSyncNotice(null)}
+            className="text-stone-400 hover:text-stone-200 text-xs font-semibold ml-3"
+          >
+            Tutup
+          </button>
         </div>
       )}
 
