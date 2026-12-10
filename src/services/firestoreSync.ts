@@ -1611,11 +1611,41 @@ export async function checkFirestoreDatabaseCounts(): Promise<{
   return { categories, total };
 }
 
-// Pasang Real-Time onSnapshot listener ke Firestore untuk multi-user / multi-device realtime update
+// Verifikasi koneksi Cloud Firestore & kirim antrean tertunda tanpa membebani seluruh koleksi saat startup
+export async function verifyCloudConnectionAndFlush(): Promise<boolean> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    updateStatus({ isOnline: false, connected: false, error: 'Perangkat sedang offline' });
+    return false;
+  }
+  const ok = await testConnection();
+  if (ok) {
+    updateStatus({
+      connected: true,
+      isOnline: true,
+      error: null,
+      lastSyncTime: new Date().toLocaleTimeString('id-ID', { hour12: false }),
+    });
+    if (getPendingOutboxItems().length > 0) {
+      await flushSyncOutbox();
+    }
+  } else {
+    updateStatus({
+      connected: false,
+      isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
+    });
+  }
+  return ok;
+}
+
+// Pasang Real-Time onSnapshot listener ke Firestore secara bertahap (staggered waves)
+// agar tidak memicu kemacetan koneksi 35 target sekaligus saat halaman pertama kali dibuka.
 export function setupRealtimeFirestoreListeners(onUpdateCallback?: (collection: string) => void): () => void {
   const unsubscribes: (() => void)[] = [];
+  const timers: number[] = [];
+  let disposed = false;
 
   const attachListener = (collectionName: string, localStorageKey: string, entityType: string) => {
+    if (disposed) return;
     try {
       const colRef = collection(db, collectionName);
       const unsub = onSnapshot(
@@ -1626,6 +1656,15 @@ export function setupRealtimeFirestoreListeners(onUpdateCallback?: (collection: 
             snapshot.forEach((docSnap) => {
               docsData.push({ ...docSnap.data(), _firestoreDocId: docSnap.id });
             });
+
+            if (!snapshot.metadata.fromCache) {
+              updateStatus({
+                connected: true,
+                isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
+                error: null,
+                lastSyncTime: new Date().toLocaleTimeString('id-ID', { hour12: false }),
+              });
+            }
 
             const pendingUpserts = getPendingOutboxItems()
               .filter((q) => q.collectionName === collectionName && q.action === 'UPSERT' && q.payload)
@@ -1669,8 +1708,10 @@ export function setupRealtimeFirestoreListeners(onUpdateCallback?: (collection: 
         },
         (error) => {
           console.warn(`Firestore listener notice pada [${collectionName}]:`, error);
-          updateStatus({ connected: false, error: error.message });
-          if (error.code === 'permission-denied') {
+          if (error.code === 'unavailable') {
+            updateStatus({ connected: false, error: error.message });
+          } else if (error.code === 'permission-denied') {
+            updateStatus({ error: `Akses koleksi [${collectionName}] ditolak oleh Firestore Rules` });
             try {
               handleFirestoreError(error, OperationType.LIST, collectionName);
             } catch (_) {}
@@ -1683,96 +1724,115 @@ export function setupRealtimeFirestoreListeners(onUpdateCallback?: (collection: 
     }
   };
 
-  // 1. Akun Pengguna
-  attachListener('users', 'bkwa_users_list_v4', 'users');
-
-  // 2. Modul 1: Asset Units
-  attachListener('units', 'bkwa_asset_units_v2', 'units');
-
-  // 3. Modul 2: Manpower & Sub-Moduls
-  attachListener('manpower', 'bkwa_manpower_list_v1', 'manpower');
-  attachListener('daily_manpower_logs', 'bkwa_daily_manpower_logs_v1', 'daily_manpower_logs');
-  attachListener('mechanic_work_logs', 'bkwa_mechanic_work_logs_v1', 'mechanic_work_logs');
-
-  // 4. Modul 3: Breakdown
-  attachListener('breakdowns', 'bkwa_breakdown_records_v1', 'breakdowns');
-
-  // 5. Modul 4: FOG (LENGKAP SEMUA SUB-MODUL & OUT FIELD FUEL)
-  attachListener('out_field_fuel', 'bkwa_inventory_out_field_fuel_v1', 'out_field_fuel');
-  attachListener('fuel_distributions', 'bkwa_inventory_fuel_dist_v2', 'fuel_distributions');
-  attachListener('oil_distributions', 'bkwa_inventory_oil_dist_v2', 'oil_distributions');
-  attachListener('fuel_stocks', 'bkwa_inventory_fuel_stock_v2', 'fuel_stocks');
-  attachListener('oil_stocks', 'bkwa_inventory_oil_stock_v2', 'oil_stocks');
-  attachListener('fuel_transfers', 'bkwa_inventory_fuel_transfer_v2', 'fuel_transfers');
-  attachListener('suppliers', 'bkwa_inventory_suppliers_v2', 'suppliers');
-  attachListener('grease_stocks', 'bkwa_inventory_grease_stocks_v1', 'grease_stocks');
-  attachListener('grease_distributions', 'bkwa_inventory_grease_dist_v1', 'grease_distributions');
-  attachListener('fog_fuel_distributions', 'bkwa_fog_distribution_v1', 'fog_fuel_distributions');
-  attachListener('fog_stock_inputs', 'bkwa_fog_stock_inputs_v1', 'fog_stock_inputs');
-  attachListener('fog_oil_distributions', 'bkwa_fog_oil_distribution_v1', 'fog_oil_distributions');
-
-  // 6. Modul 5: P2H Records
-  attachListener('p2h_records', 'bkwa_p2h_records_v1', 'p2h_records');
-
-  // 7. Modul 6: Spare Parts, PR, Monitoring Supply & SPB Non-Unit
-  attachListener('spare_parts', 'bkwa_spare_parts_v1', 'spare_parts');
-  attachListener('spare_part_transactions', 'bkwa_sp_transactions_v1', 'spare_part_transactions');
-  attachListener('purchase_requests', 'bkwa_purchase_requests_v1', 'purchase_requests');
-  attachListener('part_supply_trackings', 'bkwa_part_supply_trackings_v1', 'part_supply_trackings');
-  attachListener('non_unit_purchase_requests', 'bkwa_non_unit_purchase_requests_v1', 'non_unit_purchase_requests');
-
-  // 8. Modul 7: Tyre Management System
-  attachListener('tyre_records', 'bkwa_tyre_registrations_v1', 'tyre_records');
-  attachListener('tyre_installs', 'bkwa_tyre_installs_v1', 'tyre_installs');
-  attachListener('tyre_removes', 'bkwa_tyre_removes_v1', 'tyre_removes');
-  attachListener('tyre_pressure_checks', 'bkwa_tyre_pressure_checks_v1', 'tyre_pressure_checks');
-
-  // 9. Activity Logs
-  attachListener('activity_logs', 'bkwa_activity_logs_v2', 'activity_logs');
-
-  // 10. Modul 8: Master Part & Material Katalog + RPL Packages
-  attachListener('master_parts', 'bkwa_master_parts_v1', 'master_parts');
-  attachListener('rpl_packages', 'bkwa_rpl_packages_v1', 'rpl_packages');
-
-  // 11. Settings: Kalender Tanggal Merah Modul 2
-  try {
-    const holidayUnsub = onSnapshot(
-      doc(db, 'settings', 'national_holidays_config'),
-      (docSnap) => {
-        if (docSnap.exists()) {
-          safeWriteLocalStorage('bkwa_holiday_calendar_v1', JSON.stringify(docSnap.data()));
-          if (onUpdateCallback) onUpdateCallback('settings');
-          window.dispatchEvent(new CustomEvent('bkwa-firestore-synced', { detail: { collection: 'settings' } }));
+  const attachSettingsListeners = () => {
+    if (disposed) return;
+    try {
+      const holidayUnsub = onSnapshot(
+        doc(db, 'settings', 'national_holidays_config'),
+        (docSnap) => {
+          if (docSnap.exists()) {
+            safeWriteLocalStorage('bkwa_holiday_calendar_v1', JSON.stringify(docSnap.data()));
+            if (onUpdateCallback) onUpdateCallback('settings');
+            window.dispatchEvent(new CustomEvent('bkwa-firestore-synced', { detail: { collection: 'settings' } }));
+          }
+        },
+        (err) => {
+          console.warn('Firestore listener notice pada [settings/national_holidays_config]:', err);
         }
-      },
-      (err) => {
-        console.warn('Firestore listener notice pada [settings/national_holidays_config]:', err);
-      }
-    );
-    unsubscribes.push(holidayUnsub);
-  } catch (e) {
-    console.warn('Gagal subscribe settings/national_holidays_config:', e);
-  }
+      );
+      unsubscribes.push(holidayUnsub);
+    } catch (e) {
+      console.warn('Gagal subscribe settings/national_holidays_config:', e);
+    }
 
-  // 12. Settings: Counter Terpusat Breakdown 26XXXX
-  try {
-    const counterUnsub = onSnapshot(
-      doc(db, 'settings', 'breakdown_counter'),
-      (docSnap) => {
-        if (docSnap.exists()) {
-          safeWriteLocalStorage(CLOUD_BREAKDOWN_COUNTER_KEY, JSON.stringify(docSnap.data()));
+    try {
+      const counterUnsub = onSnapshot(
+        doc(db, 'settings', 'breakdown_counter'),
+        (docSnap) => {
+          if (docSnap.exists()) {
+            safeWriteLocalStorage(CLOUD_BREAKDOWN_COUNTER_KEY, JSON.stringify(docSnap.data()));
+          }
+        },
+        (err) => {
+          console.warn('Firestore listener notice pada [settings/breakdown_counter]:', err);
         }
-      },
-      (err) => {
-        console.warn('Firestore listener notice pada [settings/breakdown_counter]:', err);
-      }
-    );
-    unsubscribes.push(counterUnsub);
-  } catch (e) {
-    console.warn('Gagal subscribe settings/breakdown_counter:', e);
-  }
+      );
+      unsubscribes.push(counterUnsub);
+    } catch (e) {
+      console.warn('Gagal subscribe settings/breakdown_counter:', e);
+    }
+  };
+
+  const scheduleWave = (delayMs: number, fn: () => void) => {
+    if (delayMs === 0) {
+      fn();
+      return;
+    }
+    const id = window.setTimeout(() => {
+      if (!disposed) fn();
+    }, delayMs);
+    timers.push(id);
+  };
+
+  // Gelombang 1 (0ms): Data inti login, aset, manpower, breakdown & pengaturan
+  scheduleWave(0, () => {
+    attachListener('users', 'bkwa_users_list_v4', 'users');
+    attachListener('units', 'bkwa_asset_units_v2', 'units');
+    attachListener('manpower', 'bkwa_manpower_list_v1', 'manpower');
+    attachListener('breakdowns', 'bkwa_breakdown_records_v1', 'breakdowns');
+    attachSettingsListeners();
+  });
+
+  // Gelombang 2 (300ms): Catatan harian, mekanik, P2H, master part & RPL
+  scheduleWave(300, () => {
+    attachListener('daily_manpower_logs', 'bkwa_daily_manpower_logs_v1', 'daily_manpower_logs');
+    attachListener('mechanic_work_logs', 'bkwa_mechanic_work_logs_v1', 'mechanic_work_logs');
+    attachListener('p2h_records', 'bkwa_p2h_records_v1', 'p2h_records');
+    attachListener('master_parts', 'bkwa_master_parts_v1', 'master_parts');
+    attachListener('rpl_packages', 'bkwa_rpl_packages_v1', 'rpl_packages');
+  });
+
+  // Gelombang 3A (700ms): Modul 4 FOG (bagian 1)
+  scheduleWave(700, () => {
+    attachListener('out_field_fuel', 'bkwa_inventory_out_field_fuel_v1', 'out_field_fuel');
+    attachListener('fuel_distributions', 'bkwa_inventory_fuel_dist_v2', 'fuel_distributions');
+    attachListener('oil_distributions', 'bkwa_inventory_oil_dist_v2', 'oil_distributions');
+    attachListener('fuel_stocks', 'bkwa_inventory_fuel_stock_v2', 'fuel_stocks');
+    attachListener('oil_stocks', 'bkwa_inventory_oil_stock_v2', 'oil_stocks');
+    attachListener('fuel_transfers', 'bkwa_inventory_fuel_transfer_v2', 'fuel_transfers');
+  });
+
+  // Gelombang 3B (1100ms): Modul 4 FOG (bagian 2)
+  scheduleWave(1100, () => {
+    attachListener('suppliers', 'bkwa_inventory_suppliers_v2', 'suppliers');
+    attachListener('grease_stocks', 'bkwa_inventory_grease_stocks_v1', 'grease_stocks');
+    attachListener('grease_distributions', 'bkwa_inventory_grease_dist_v1', 'grease_distributions');
+    attachListener('fog_fuel_distributions', 'bkwa_fog_distribution_v1', 'fog_fuel_distributions');
+    attachListener('fog_stock_inputs', 'bkwa_fog_stock_inputs_v1', 'fog_stock_inputs');
+    attachListener('fog_oil_distributions', 'bkwa_fog_oil_distribution_v1', 'fog_oil_distributions');
+  });
+
+  // Gelombang 4A (1500ms): Modul 6 Spare Parts & PR
+  scheduleWave(1500, () => {
+    attachListener('spare_parts', 'bkwa_spare_parts_v1', 'spare_parts');
+    attachListener('spare_part_transactions', 'bkwa_sp_transactions_v1', 'spare_part_transactions');
+    attachListener('purchase_requests', 'bkwa_purchase_requests_v1', 'purchase_requests');
+    attachListener('part_supply_trackings', 'bkwa_part_supply_trackings_v1', 'part_supply_trackings');
+    attachListener('non_unit_purchase_requests', 'bkwa_non_unit_purchase_requests_v1', 'non_unit_purchase_requests');
+  });
+
+  // Gelombang 4B (1900ms): Modul 7 Tyre & Log Aktivitas
+  scheduleWave(1900, () => {
+    attachListener('tyre_records', 'bkwa_tyre_registrations_v1', 'tyre_records');
+    attachListener('tyre_installs', 'bkwa_tyre_installs_v1', 'tyre_installs');
+    attachListener('tyre_removes', 'bkwa_tyre_removes_v1', 'tyre_removes');
+    attachListener('tyre_pressure_checks', 'bkwa_tyre_pressure_checks_v1', 'tyre_pressure_checks');
+    attachListener('activity_logs', 'bkwa_activity_logs_v2', 'activity_logs');
+  });
 
   return () => {
+    disposed = true;
+    timers.forEach((id) => window.clearTimeout(id));
     unsubscribes.forEach((unsub) => unsub());
   };
 }
@@ -1781,8 +1841,7 @@ export function setupRealtimeFirestoreListeners(onUpdateCallback?: (collection: 
 export function startAutoSyncLifecycle(onSynced?: () => void): () => void {
   const handleOnline = async () => {
     updateStatus({ isOnline: true });
-    await testConnection();
-    await flushSyncOutbox();
+    await verifyCloudConnectionAndFlush();
     await syncBreakdownsNow();
     if (onSynced) onSynced();
   };
@@ -1792,9 +1851,8 @@ export function startAutoSyncLifecycle(onSynced?: () => void): () => void {
   };
 
   const handleVisibilityChange = async () => {
-    if (document.visibilityState === 'visible' && navigator.onLine) {
+    if (document.visibilityState === 'visible' && navigator.onLine && getPendingOutboxItems().length > 0) {
       await flushSyncOutbox();
-      await syncBreakdownsNow();
       if (onSynced) onSynced();
     }
   };

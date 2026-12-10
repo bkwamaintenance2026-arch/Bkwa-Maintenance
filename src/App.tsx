@@ -94,7 +94,7 @@ import { CloudSyncModal } from './components/admin/CloudSyncModal';
 import {
   setupRealtimeFirestoreListeners,
   cleanLocalDuplicates,
-  downloadAllFirestoreDataToLocal,
+  verifyCloudConnectionAndFlush,
   sanitizeLegacyBreakdownTombstones,
   startAutoSyncLifecycle,
 } from './services/firestoreSync';
@@ -157,14 +157,14 @@ export default function App() {
     cleanLocalDuplicates();
     refreshAllData();
 
-    // Tarik data terbaru dari Cloud Firestore secara otomatis saat aplikasi dimuat
-    downloadAllFirestoreDataToLocal()
+    // Verifikasi koneksi Cloud Firestore & kirim antrean outbox tertunda tanpa membanjiri 33 getDocs sekaligus
+    verifyCloudConnectionAndFlush()
       .then(() => {
         refreshAllData();
       })
-      .catch((e) => console.warn('Sync initial pull notice:', e));
+      .catch((e) => console.warn('Sync initial check notice:', e));
 
-    // Aktifkan Real-Time Listener Cloud Firestore (Multi-Device Sync)
+    // Aktifkan Real-Time Listener Cloud Firestore secara bertahap (Multi-Device Sync)
     const unsubFirestore = setupRealtimeFirestoreListeners(() => {
       refreshAllData();
     });

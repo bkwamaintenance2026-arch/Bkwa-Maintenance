@@ -1,30 +1,30 @@
-import { initializeApp } from 'firebase/app';
+import { initializeApp, getApps, getApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
 import {
   getFirestore,
   initializeFirestore,
-  persistentLocalCache,
-  persistentMultipleTabManager,
+  memoryLocalCache,
   doc,
   getDocFromServer,
   Firestore,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
-// Inisialisasi Firebase App
-export const app = initializeApp(firebaseConfig);
+// Inisialisasi Firebase App (gunakan singleton jika sudah ada agar tidak duplikat dengan googleAuth.ts)
+export const app = getApps().length > 0 ? getApp() : initializeApp(firebaseConfig);
 
-// Inisialisasi Firestore Database dengan Persistent Cache & AutoDetect Long Polling
-// (Penting untuk jaringan kantor/laptop dengan proxy/firewall agar onSnapshot tidak macet)
+// Inisialisasi Firestore Database:
+// - Gunakan memoryLocalCache() agar tidak macet di IndexedDB multi-tab lock pada iframe/browser
+//   (cache persisten lokal sudah ditangani oleh localStorage + outbox sinkronisasi aplikasi).
+// - Gunakan experimentalForceLongPolling: true agar transport tidak menggantung >10 detik
+//   pada proxy kantor, firewall, jaringan seluler, atau iframe preview.
 function createFirestoreInstance(): Firestore {
   try {
     return initializeFirestore(
       app,
       {
-        localCache: persistentLocalCache({
-          tabManager: persistentMultipleTabManager(),
-        }),
-        experimentalAutoDetectLongPolling: true,
+        localCache: memoryLocalCache(),
+        experimentalForceLongPolling: true,
       },
       firebaseConfig.firestoreDatabaseId
     );
@@ -105,5 +105,5 @@ export async function testConnection(): Promise<boolean> {
   }
 }
 
-// Jalankan tes koneksi saat modul diload
+// Jalankan tes koneksi saat aplikasi startup
 testConnection().catch((err) => console.warn('Koneksi Firestore awal:', err));
