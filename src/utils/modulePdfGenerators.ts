@@ -195,6 +195,11 @@ export function generateSuratPerintahLemburPDF({
   items,
   lemburCount,
   totalLemburHoursDecimal,
+  totalHoursDecimal,
+  documentTitle = 'SURAT PERINTAH LEMBUR',
+  filterLabel = 'Semua Status',
+  periodLabel,
+  isOvertimeOnly = true,
   signatories,
   defaultAdminName,
   kabagWorkshopName,
@@ -204,7 +209,12 @@ export function generateSuratPerintahLemburPDF({
   formattedDate: string;
   items: CatatanHarianManpowerRecord[];
   lemburCount: number;
-  totalLemburHoursDecimal: number;
+  totalLemburHoursDecimal: number | string;
+  totalHoursDecimal?: number | string;
+  documentTitle?: string;
+  filterLabel?: string;
+  periodLabel?: string;
+  isOvertimeOnly?: boolean;
   signatories: {
     pembuatName?: string;
     pembuatJabatan?: string;
@@ -219,6 +229,8 @@ export function generateSuratPerintahLemburPDF({
 }): GeneratedPDFResult {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
   const nowStr = new Date().toLocaleString('id-ID', { hour12: false });
+  const effectivePeriod = periodLabel || selectedDate;
+  const effectiveHours = totalHoursDecimal ?? totalLemburHoursDecimal;
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(15);
@@ -227,13 +239,13 @@ export function generateSuratPerintahLemburPDF({
 
   doc.setFontSize(11.5);
   doc.setTextColor(...DARK_SLATE);
-  doc.text('SURAT PERINTAH LEMBUR', 148.5, 20, { align: 'center' });
+  doc.text(documentTitle, 148.5, 20, { align: 'center' });
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
   doc.setTextColor(...MUTED_GRAY);
   doc.text(
-    `DIVISI OPERATION & WORKSHOP — QUARRY PURWOSARI, PASURUAN  •  Tanggal: ${formattedDate} (${selectedDate})  •  Dicetak: ${nowStr}`,
+    `DIVISI OPERATION & WORKSHOP — QUARRY PURWOSARI, PASURUAN  •  Tanggal: ${formattedDate} (${effectivePeriod})  •  Filter: ${filterLabel}  •  Dicetak: ${nowStr}`,
     148.5,
     25,
     { align: 'center' }
@@ -243,11 +255,15 @@ export function generateSuratPerintahLemburPDF({
   doc.setLineWidth(0.5);
   doc.line(14, 27.5, 283, 27.5);
 
+  const truncatedFilter = filterLabel.length > 26 ? `${filterLabel.slice(0, 23)}...` : filterLabel;
   const cards = [
-    { label: 'TANGGAL PENUGASAN', val: selectedDate },
-    { label: 'TOTAL PERSONIL', val: `${items.length} Orang` },
-    { label: 'PERSONIL LEMBUR', val: `${lemburCount} Orang` },
-    { label: 'TOTAL JAM LEMBUR', val: `${totalLemburHoursDecimal} Jam` },
+    { label: 'PERIODE / TANGGAL', val: effectivePeriod },
+    { label: 'FILTER STATUS', val: truncatedFilter },
+    { label: 'PERSONIL DICETAK', val: `${items.length} Orang` },
+    {
+      label: isOvertimeOnly ? 'TOTAL JAM LEMBUR' : 'TOTAL DURASI',
+      val: isOvertimeOnly ? `${effectiveHours} Jam` : `${effectiveHours} Jam (${lemburCount} Lembur)`,
+    },
   ];
   cards.forEach((c, idx) => {
     const x = 14 + idx * 68;
@@ -259,7 +275,7 @@ export function generateSuratPerintahLemburPDF({
     doc.setTextColor(...MUTED_GRAY);
     doc.text(c.label, x + 32, 34, { align: 'center' });
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(9);
+    doc.setFontSize(8.5);
     doc.setTextColor(...DARK_SLATE);
     doc.text(c.val, x + 32, 39, { align: 'center' });
   });
@@ -268,9 +284,10 @@ export function generateSuratPerintahLemburPDF({
     items.length > 0
       ? items.map((item, idx) => {
           const dur = calculateDuration(item.jamStart, item.jamStop, item.istirahat);
+          const dateSuffix = periodLabel === 'Semua Tanggal' && item.tanggal ? ` • ${item.tanggal}` : '';
           return [
             String(idx + 1),
-            `${item.nama}\n${item.jabatan || 'Workshop'}${item.nik ? ` • NIK: ${item.nik}` : ''}`,
+            `${item.nama}\n${item.jabatan || 'Workshop'}${item.nik ? ` • NIK: ${item.nik}` : ''}${dateSuffix}`,
             item.jamStart || '07:00',
             item.jamStop || '16:00',
             item.istirahat || '-',
@@ -279,7 +296,7 @@ export function generateSuratPerintahLemburPDF({
             `Paraf (${idx + 1})`,
           ];
         })
-      : [['-', `Tidak ada catatan lembur untuk tanggal ${selectedDate}`, '-', '-', '-', '-', '-', '-']];
+      : [['-', `Tidak ada catatan (${filterLabel}) untuk periode ${effectivePeriod}`, '-', '-', '-', '-', '-', '-']];
 
   autoTable(doc, {
     startY: 44,
@@ -328,10 +345,17 @@ export function generateSuratPerintahLemburPDF({
     },
   ]);
 
+  const dateTag = selectedDate || new Date().toISOString().split('T')[0];
+  const safeFilterSlug =
+    filterLabel && filterLabel !== 'Semua Status'
+      ? `_${filterLabel.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 32)}`
+      : '';
+  const filePrefix = isOvertimeOnly ? 'Surat_Perintah_Lembur_PT_BKWA' : `Catatan_Harian_Manpower_PT_BKWA${safeFilterSlug}`;
+
   return finalizePdf(
     doc,
-    `Surat_Perintah_Lembur_PT_BKWA_${selectedDate || new Date().toISOString().split('T')[0]}.pdf`,
-    'Surat Perintah Lembur Karyawan'
+    `${filePrefix}_${dateTag}.pdf`,
+    isOvertimeOnly ? 'Surat Perintah Lembur Karyawan' : `Catatan Harian Manpower (${filterLabel})`
   );
 }
 

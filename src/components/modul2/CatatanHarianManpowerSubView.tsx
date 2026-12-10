@@ -184,9 +184,17 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
 
   // Search & Filter state di tabel
   const [searchTerm, setSearchTerm] = useState<string>('');
-  const [filterKeterangan, setFilterKeterangan] = useState<string>('ALL');
+  const [selectedKeteranganFilters, setSelectedKeteranganFilters] = useState<string[]>([]); // [] = Semua Status
   const [filterJabatanTable, setFilterJabatanTable] = useState<string>('ALL');
   const [filterApprovalTable, setFilterApprovalTable] = useState<string>('ALL'); // ALL | DISETUJUI | MENUNGGU_APPROVAL
+
+  const toggleTableKeteranganFilter = (statusValue: string) => {
+    setSelectedKeteranganFilters((prev) =>
+      prev.includes(statusValue)
+        ? prev.filter((item) => item !== statusValue)
+        : [...prev, statusValue]
+    );
+  };
 
   // Form State
   const [selectedJabatan, setSelectedJabatan] = useState<string>('');
@@ -259,9 +267,26 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
     } catch {}
   };
 
-  // Print modal state
+  // Print modal state (tersinkron dengan filter Keterangan Status di tabel)
   const [showPrintModal, setShowPrintModal] = useState<boolean>(false);
-  const [printFilterOnlyOvertime, setPrintFilterOnlyOvertime] = useState<boolean>(false);
+  const [printSelectedKeterangan, setPrintSelectedKeterangan] = useState<string[]>([]);
+  const [printIncludeAllDates, setPrintIncludeAllDates] = useState<boolean>(false);
+  const [printFollowExtraFilters, setPrintFollowExtraFilters] = useState<boolean>(true);
+
+  const togglePrintKeteranganFilter = (statusValue: string) => {
+    setPrintSelectedKeterangan((prev) =>
+      prev.includes(statusValue)
+        ? prev.filter((item) => item !== statusValue)
+        : [...prev, statusValue]
+    );
+  };
+
+  const handleOpenPrintModal = () => {
+    setPrintSelectedKeterangan([...selectedKeteranganFilters]);
+    setPrintIncludeAllDates(filterAllDates);
+    setPrintFollowExtraFilters(true);
+    setShowPrintModal(true);
+  };
 
   // Feedback alert
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
@@ -534,25 +559,25 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
     }
   };
 
-  // Data Tabel Terfilter
-  const filteredLogs = useMemo(() => {
+  const hasExtraTableFilters = useMemo(() => {
+    return (
+      filterJabatanTable !== 'ALL' ||
+      filterApprovalTable !== 'ALL' ||
+      searchTerm.trim().length > 0
+    );
+  }, [filterJabatanTable, filterApprovalTable, searchTerm]);
+
+  // Basis data tabel sebelum filter Keterangan Status (untuk hitung badge jumlah per status)
+  const tableBaseLogs = useMemo(() => {
     return logs.filter((log) => {
-      // Filter Tanggal
       if (!filterAllDates && log.tanggal !== selectedDate) {
         return false;
       }
 
-      // Filter Keterangan
-      if (filterKeterangan !== 'ALL' && log.keterangan !== filterKeterangan) {
-        return false;
-      }
-
-      // Filter Jabatan
       if (filterJabatanTable !== 'ALL' && (log.jabatan || '').toLowerCase() !== filterJabatanTable.toLowerCase()) {
         return false;
       }
 
-      // Filter Status Approval
       if (filterApprovalTable !== 'ALL') {
         const status = log.statusApproval || 'MENUNGGU_APPROVAL';
         if (status !== filterApprovalTable) {
@@ -560,7 +585,6 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
         }
       }
 
-      // Search Query
       if (searchTerm.trim()) {
         const q = searchTerm.toLowerCase();
         const matchNama = (log.nama || '').toLowerCase().includes(q);
@@ -577,16 +601,142 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
 
       return true;
     });
-  }, [logs, selectedDate, filterAllDates, filterKeterangan, filterJabatanTable, filterApprovalTable, searchTerm]);
+  }, [logs, selectedDate, filterAllDates, filterJabatanTable, filterApprovalTable, searchTerm]);
 
-  // Data yang akan dicetak pada Modal Print Preview
-  const printItems = useMemo(() => {
-    const base = logs.filter((l) => l.tanggal === selectedDate);
-    if (printFilterOnlyOvertime) {
-      return base.filter((l) => (l.keterangan || '').toLowerCase() === 'lembur');
+  // Hitung jumlah per status pada cakupan tabel aktif
+  const tableStatusCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    KETERANGAN_CATATAN_MANPOWER_OPTIONS.forEach((opt) => {
+      counts[opt.value] = 0;
+    });
+    tableBaseLogs.forEach((log) => {
+      const matchedOpt = KETERANGAN_CATATAN_MANPOWER_OPTIONS.find(
+        (opt) => opt.value.toLowerCase() === (log.keterangan || '').toLowerCase()
+      );
+      if (matchedOpt) {
+        counts[matchedOpt.value] = (counts[matchedOpt.value] || 0) + 1;
+      }
+    });
+    return counts;
+  }, [tableBaseLogs]);
+
+  // Data Tabel Terfilter
+  const filteredLogs = useMemo(() => {
+    if (selectedKeteranganFilters.length === 0) {
+      return tableBaseLogs;
     }
-    return base;
-  }, [logs, selectedDate, printFilterOnlyOvertime]);
+    const allowed = selectedKeteranganFilters.map((s) => s.toLowerCase());
+    return tableBaseLogs.filter((log) =>
+      allowed.includes((log.keterangan || '').toLowerCase())
+    );
+  }, [tableBaseLogs, selectedKeteranganFilters]);
+
+  // Basis data untuk Modal Print Preview (sebelum filter status di modal)
+  const printScopeBaseLogs = useMemo(() => {
+    return logs.filter((log) => {
+      if (!printIncludeAllDates && log.tanggal !== selectedDate) {
+        return false;
+      }
+
+      if (printFollowExtraFilters) {
+        if (filterJabatanTable !== 'ALL' && (log.jabatan || '').toLowerCase() !== filterJabatanTable.toLowerCase()) {
+          return false;
+        }
+
+        if (filterApprovalTable !== 'ALL') {
+          const status = log.statusApproval || 'MENUNGGU_APPROVAL';
+          if (status !== filterApprovalTable) {
+            return false;
+          }
+        }
+
+        if (searchTerm.trim()) {
+          const q = searchTerm.toLowerCase();
+          const matchNama = (log.nama || '').toLowerCase().includes(q);
+          const matchJabatan = (log.jabatan || '').toLowerCase().includes(q);
+          const matchCatatan = (log.catatan || '').toLowerCase().includes(q);
+          const matchNik = (log.nik || '').toLowerCase().includes(q);
+          const matchKet = (log.keterangan || '').toLowerCase().includes(q);
+          const matchDibuat = (log.dibuatOleh || '').toLowerCase().includes(q);
+          const matchApprove = (log.disetujuiOleh || '').toLowerCase().includes(q);
+          if (!matchNama && !matchJabatan && !matchCatatan && !matchNik && !matchKet && !matchDibuat && !matchApprove) {
+            return false;
+          }
+        }
+      }
+
+      return true;
+    });
+  }, [logs, selectedDate, printIncludeAllDates, printFollowExtraFilters, filterJabatanTable, filterApprovalTable, searchTerm]);
+
+  // Hitung jumlah per status pada cakupan Print Preview
+  const printStatusCounts = useMemo(() => {
+    const counts: Record<string, number> = {};
+    KETERANGAN_CATATAN_MANPOWER_OPTIONS.forEach((opt) => {
+      counts[opt.value] = 0;
+    });
+    printScopeBaseLogs.forEach((log) => {
+      const matchedOpt = KETERANGAN_CATATAN_MANPOWER_OPTIONS.find(
+        (opt) => opt.value.toLowerCase() === (log.keterangan || '').toLowerCase()
+      );
+      if (matchedOpt) {
+        counts[matchedOpt.value] = (counts[matchedOpt.value] || 0) + 1;
+      }
+    });
+    return counts;
+  }, [printScopeBaseLogs]);
+
+  // Data yang akan dicetak pada Modal Print Preview (sesuai filter Keterangan Status)
+  const printItems = useMemo(() => {
+    if (printSelectedKeterangan.length === 0) {
+      return printScopeBaseLogs;
+    }
+    const allowed = printSelectedKeterangan.map((s) => s.toLowerCase());
+    return printScopeBaseLogs.filter((log) =>
+      allowed.includes((log.keterangan || '').toLowerCase())
+    );
+  }, [printScopeBaseLogs, printSelectedKeterangan]);
+
+  // Ringkasan dinamis dokumen yang sedang dipreview / dicetak
+  const printStats = useMemo(() => {
+    const total = printItems.length;
+    const lemburCount = printItems.filter((l) => (l.keterangan || '').toLowerCase() === 'lembur').length;
+
+    let totalMinutes = 0;
+    let totalLemburMinutes = 0;
+    printItems.forEach((item) => {
+      const dur = calculateOvertimeDuration(item.jamStart, item.jamStop, item.istirahat);
+      totalMinutes += dur.minutes;
+      if ((item.keterangan || '').toLowerCase() === 'lembur') {
+        totalLemburMinutes += dur.minutes;
+      }
+    });
+
+    const totalHoursDecimal = (totalMinutes / 60).toFixed(1);
+    const totalLemburHoursDecimal = (totalLemburMinutes / 60).toFixed(1);
+    const isOvertimeOnly =
+      printSelectedKeterangan.length === 1 &&
+      printSelectedKeterangan[0].toLowerCase() === 'lembur';
+    const filterLabel =
+      printSelectedKeterangan.length === 0
+        ? 'Semua Status'
+        : printSelectedKeterangan.join(', ');
+    const periodLabel = printIncludeAllDates ? 'Semua Tanggal' : selectedDate;
+    const documentTitle = isOvertimeOnly
+      ? 'SURAT PERINTAH LEMBUR'
+      : 'CATATAN HARIAN & KEHADIRAN MANPOWER';
+
+    return {
+      total,
+      lemburCount,
+      totalHoursDecimal,
+      totalLemburHoursDecimal,
+      isOvertimeOnly,
+      filterLabel,
+      periodLabel,
+      documentTitle,
+    };
+  }, [printItems, printSelectedKeterangan, printIncludeAllDates, selectedDate]);
 
   // Ringkasan KPI Harian pada tanggal yang dipilih
   const dailyStats = useMemo(() => {
@@ -645,10 +795,15 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
   const buildLemburPdfResult = () => {
     return generateSuratPerintahLemburPDF({
       selectedDate,
-      formattedDate: formatDisplayDateIndo(selectedDate),
+      formattedDate: printIncludeAllDates ? 'Semua Tanggal' : formatDisplayDateIndo(selectedDate),
       items: printItems,
-      lemburCount: dailyStats.lembur,
-      totalLemburHoursDecimal: dailyStats.totalLemburHoursDecimal,
+      lemburCount: printStats.lemburCount,
+      totalLemburHoursDecimal: printStats.totalLemburHoursDecimal,
+      totalHoursDecimal: printStats.totalHoursDecimal,
+      documentTitle: printStats.documentTitle,
+      filterLabel: printStats.filterLabel,
+      periodLabel: printStats.periodLabel,
+      isOvertimeOnly: printStats.isOvertimeOnly,
       signatories,
       defaultAdminName,
       kabagWorkshopName,
@@ -1408,20 +1563,6 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
 
           {/* Quick Filters, Export, Print, Search */}
           <div className="flex flex-wrap items-center gap-2">
-            {/* Filter Keterangan */}
-            <select
-              value={filterKeterangan}
-              onChange={(e) => setFilterKeterangan(e.target.value)}
-              className="bg-stone-800 border border-stone-700 rounded-xl px-2.5 py-1.5 text-xs text-stone-200 focus:outline-none focus:ring-2 focus:ring-amber-500"
-            >
-              <option value="ALL">Semua Keterangan</option>
-              {KETERANGAN_CATATAN_MANPOWER_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-
             {/* Filter Jabatan di Tabel */}
             <select
               value={filterJabatanTable}
@@ -1452,7 +1593,7 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
               <button
                 type="button"
                 onClick={handleBatchApproveCurrentDate}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs transition shadow-md whitespace-nowrap"
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-xl text-xs transition shadow-md whitespace-nowrap shrink-0"
                 title={`Setujui seluruh ${dailyStats.pendingApprovalCount} catatan tanggal ${selectedDate} sebagai Kabag Workshop`}
               >
                 <CheckCheck className="w-3.5 h-3.5" />
@@ -1460,16 +1601,20 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
               </button>
             )}
 
-            {/* Tombol Cetak Dokumen SURAT PERINTAH LEMBUR */}
+            {/* Tombol Preview & Cetak (Otomatis Mengikuti Filter Keterangan Status Tabel) */}
             {canPrintPreview && (
               <button
                 type="button"
-                onClick={() => setShowPrintModal(true)}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold rounded-xl text-xs transition shadow-md whitespace-nowrap"
-                title="Cetak Surat Perintah Lembur & Catatan Harian Manpower"
+                onClick={handleOpenPrintModal}
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold rounded-xl text-xs transition shadow-md whitespace-nowrap shrink-0"
+                title="Preview & Cetak dokumen sesuai Filter Keterangan Status yang dipilih"
               >
                 <Printer className="w-3.5 h-3.5" />
-                <span>Cetak Surat Perintah Lembur</span>
+                <span className="tabular-nums">
+                  {selectedKeteranganFilters.length > 0
+                    ? `Cetak Terfilter (${filteredLogs.length})`
+                    : 'Preview & Cetak'}
+                </span>
               </button>
             )}
 
@@ -1478,7 +1623,7 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
               <button
                 type="button"
                 onClick={handleExportCSV}
-                className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition shadow-md whitespace-nowrap"
+                className="flex items-center gap-1.5 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-xs font-bold transition shadow-md whitespace-nowrap shrink-0"
                 title="Export catatan harian ke format CSV / Excel"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5" />
@@ -1500,6 +1645,64 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
               </div>
             </div>
           </div>
+        </div>
+
+        {/* Filter Keterangan Status (Multi-Select untuk Tampilan Tabel & Cetak Terpilih) */}
+        <div className="px-4 sm:px-5 py-2.5 border-b border-stone-800 bg-stone-950/60 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="inline-flex items-center gap-1 text-[11px] font-mono font-bold text-stone-400 mr-1 whitespace-nowrap shrink-0">
+              <Filter className="w-3.5 h-3.5 text-amber-400" />
+              <span>Filter Status (Tabel &amp; Cetak):</span>
+            </span>
+
+            <button
+              type="button"
+              onClick={() => setSelectedKeteranganFilters([])}
+              className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-bold border transition whitespace-nowrap shrink-0 tabular-nums ${
+                selectedKeteranganFilters.length === 0
+                  ? 'bg-amber-500 text-stone-950 border-amber-400 shadow-sm'
+                  : 'bg-stone-900 text-stone-300 border-stone-700 hover:bg-stone-800'
+              }`}
+            >
+              Semua ({tableBaseLogs.length})
+            </button>
+
+            {KETERANGAN_CATATAN_MANPOWER_OPTIONS.map((opt) => {
+              const isSelected = selectedKeteranganFilters.includes(opt.value);
+              const count = tableStatusCounts[opt.value] || 0;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => toggleTableKeteranganFilter(opt.value)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-mono font-bold border transition whitespace-nowrap shrink-0 tabular-nums ${
+                    isSelected
+                      ? `${opt.badgeClass} ring-1 ring-amber-400/60 shadow-sm`
+                      : 'bg-stone-900/90 text-stone-400 border-stone-800 hover:text-stone-200 hover:border-stone-700'
+                  }`}
+                  title={`Klik untuk menyaring status ${opt.label} (bisa pilih lebih dari satu)`}
+                >
+                  {opt.label === 'Alpha / Tanpa Keterangan' ? 'Alpha' : opt.label} ({count})
+                </button>
+              );
+            })}
+          </div>
+
+          {(selectedKeteranganFilters.length > 0 || hasExtraTableFilters) && (
+            <button
+              type="button"
+              onClick={() => {
+                setSelectedKeteranganFilters([]);
+                setFilterJabatanTable('ALL');
+                setFilterApprovalTable('ALL');
+                setSearchTerm('');
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold text-stone-300 bg-stone-800 hover:bg-stone-700 border border-stone-700 transition whitespace-nowrap shrink-0"
+            >
+              <RotateCcw className="w-3 h-3" />
+              <span>Reset Filter</span>
+            </button>
+          )}
         </div>
 
         {/* Live Table */}
@@ -1733,10 +1936,10 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
                 <Printer className="w-5 h-5 text-amber-600" />
                 <div>
                   <h3 className="text-sm sm:text-base font-black text-stone-900 font-mono tracking-wide uppercase">
-                    PREVIEW CETAK: SURAT PERINTAH LEMBUR
+                    PREVIEW CETAK: {printStats.documentTitle}
                   </h3>
                   <span className="text-[11px] text-stone-600 font-mono">
-                    PT. BATU KALI WELANG AMPUH (ETIKA09) • Tanggal: {formatDisplayDateIndo(selectedDate)}
+                    PT. BATU KALI WELANG AMPUH (ETIKA09) • {printIncludeAllDates ? 'Semua Tanggal' : `Tanggal: ${formatDisplayDateIndo(selectedDate)}`} • Filter: {printStats.filterLabel}
                   </span>
                 </div>
               </div>
@@ -1897,37 +2100,83 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
               </div>
             )}
 
-            {/* Secondary Toolbar: Filter Bar for Print Content */}
-            <div className="px-6 py-2.5 bg-stone-50 border-b border-stone-200 flex flex-wrap items-center justify-between gap-3 text-xs shrink-0">
-              <div className="flex items-center gap-2">
-                <span className="font-mono text-stone-600 font-semibold">Tampilkan di Dokumen:</span>
-                <button
-                  type="button"
-                  onClick={() => setPrintFilterOnlyOvertime(false)}
-                  className={`px-3 py-1 rounded-lg font-mono font-bold transition text-xs border ${
-                    !printFilterOnlyOvertime
-                      ? 'bg-stone-900 text-white border-stone-900 shadow-sm'
-                      : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-100'
-                  }`}
-                >
-                  Semua Catatan ({dailyStats.total} Org)
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPrintFilterOnlyOvertime(true)}
-                  className={`px-3 py-1 rounded-lg font-mono font-bold transition text-xs border ${
-                    printFilterOnlyOvertime
-                      ? 'bg-orange-600 text-white border-orange-600 shadow-sm'
-                      : 'bg-white text-orange-700 border-orange-300 hover:bg-orange-50'
-                  }`}
-                >
-                  Hanya Karyawan Lembur ({dailyStats.lembur} Org)
-                </button>
+            {/* Secondary Toolbar: Filter Status Keterangan untuk Dokumen Cetak */}
+            <div className="px-6 py-3 bg-stone-50 border-b border-stone-200 space-y-2 text-xs shrink-0">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="font-mono text-stone-700 font-bold mr-1 whitespace-nowrap shrink-0">
+                    Filter Status Dicetak:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setPrintSelectedKeterangan([])}
+                    className={`px-2.5 py-1 rounded-lg font-mono font-bold transition text-[11px] border whitespace-nowrap shrink-0 tabular-nums ${
+                      printSelectedKeterangan.length === 0
+                        ? 'bg-stone-900 text-white border-stone-900 shadow-sm'
+                        : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-100'
+                    }`}
+                  >
+                    Semua ({printScopeBaseLogs.length})
+                  </button>
+
+                  {KETERANGAN_CATATAN_MANPOWER_OPTIONS.map((opt) => {
+                    const isActive = printSelectedKeterangan.includes(opt.value);
+                    const count = printStatusCounts[opt.value] || 0;
+                    const shortLabel = opt.label === 'Alpha / Tanpa Keterangan' ? 'Alpha' : opt.label;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => togglePrintKeteranganFilter(opt.value)}
+                        className={`px-2.5 py-1 rounded-lg font-mono font-bold transition text-[11px] border whitespace-nowrap shrink-0 tabular-nums ${
+                          isActive
+                            ? 'bg-amber-500 text-stone-950 border-amber-600 shadow-sm'
+                            : 'bg-white text-stone-700 border-stone-300 hover:bg-stone-100'
+                        }`}
+                        title={`Pilih/batalkan status ${opt.label} pada dokumen cetak (bisa multi-pilih)`}
+                      >
+                        {shortLabel} ({count})
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="font-mono text-stone-700 text-[11px] tabular-nums whitespace-nowrap shrink-0">
+                  Dicetak: <strong className="text-stone-950">{printItems.length} Org</strong> • Durasi: <strong className="text-orange-700">{printStats.totalHoursDecimal} Jam</strong>
+                </div>
               </div>
 
-              <div className="font-mono text-stone-600 text-[11px]">
-                Total Jam Lembur Kumulatif: <strong className="text-orange-700">{dailyStats.totalLemburHoursDecimal} Jam</strong>
-              </div>
+              {(hasExtraTableFilters || filterAllDates) && (
+                <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-stone-200/80 text-[11px] font-mono">
+                  <span className="text-stone-500">Opsi Sinkronisasi Tabel:</span>
+                  {hasExtraTableFilters && (
+                    <button
+                      type="button"
+                      onClick={() => setPrintFollowExtraFilters(!printFollowExtraFilters)}
+                      className={`px-2.5 py-0.5 rounded-md border font-semibold transition whitespace-nowrap shrink-0 ${
+                        printFollowExtraFilters
+                          ? 'bg-sky-600 text-white border-sky-700'
+                          : 'bg-white text-stone-600 border-stone-300 hover:bg-stone-100'
+                      }`}
+                    >
+                      {printFollowExtraFilters ? 'Filter Jabatan/Approval/Cari Aktif' : 'Abaikan Filter Jabatan/Approval/Cari'}
+                    </button>
+                  )}
+                  {filterAllDates && (
+                    <button
+                      type="button"
+                      onClick={() => setPrintIncludeAllDates(!printIncludeAllDates)}
+                      className={`px-2.5 py-0.5 rounded-md border font-semibold transition whitespace-nowrap shrink-0 ${
+                        printIncludeAllDates
+                          ? 'bg-cyan-600 text-white border-cyan-700'
+                          : 'bg-white text-stone-600 border-stone-300 hover:bg-stone-100'
+                      }`}
+                    >
+                      {printIncludeAllDates ? 'Cetak Semua Tanggal' : `Hanya Tanggal ${selectedDate}`}
+                    </button>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* Document Printable Sheet Scroll Container */}
@@ -1943,30 +2192,38 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
                     PT. BATU KALI WELANG AMPUH (ETIKA09)
                   </h2>
                   <h3 className="text-sm font-black font-mono text-stone-900 uppercase tracking-wide">
-                    SURAT PERINTAH LEMBUR
+                    {printStats.documentTitle}
                   </h3>
                   <p className="text-[10px] text-stone-600 font-mono">
-                    DIVISI OPERATION &amp; WORKSHOP — QUARRY PURWOSARI, PASURUAN • Tanggal: {formatDisplayDateIndo(selectedDate)} ({selectedDate})
+                    DIVISI OPERATION &amp; WORKSHOP — QUARRY PURWOSARI, PASURUAN • {printIncludeAllDates ? 'Periode: Semua Tanggal' : `Tanggal: ${formatDisplayDateIndo(selectedDate)} (${selectedDate})`} • Filter Status: {printStats.filterLabel}
                   </p>
                 </div>
 
-                {/* Ringkasan Informasi Dokumen Lembur */}
+                {/* Ringkasan Informasi Dokumen */}
                 <div className="summary-box grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs font-mono">
                   <div className="summary-item p-2 rounded border border-stone-300 bg-stone-50">
-                    <span className="summary-label text-[9px] text-stone-600 block">TANGGAL PENUGASAN</span>
-                    <span className="summary-value font-bold text-stone-900">{selectedDate}</span>
+                    <span className="summary-label text-[9px] text-stone-600 block">PERIODE / TANGGAL</span>
+                    <span className="summary-value font-bold text-stone-900 tabular-nums">{printStats.periodLabel}</span>
                   </div>
                   <div className="summary-item p-2 rounded border border-stone-300 bg-stone-50">
-                    <span className="summary-label text-[9px] text-stone-600 block">TOTAL PERSONIL</span>
-                    <span className="summary-value font-bold text-stone-900">{printItems.length} Orang</span>
+                    <span className="summary-label text-[9px] text-stone-600 block">FILTER STATUS</span>
+                    <span className="summary-value font-bold text-stone-900 truncate block" title={printStats.filterLabel}>
+                      {printStats.filterLabel}
+                    </span>
+                  </div>
+                  <div className="summary-item p-2 rounded border border-stone-300 bg-stone-50">
+                    <span className="summary-label text-[9px] text-stone-600 block">PERSONIL DICETAK</span>
+                    <span className="summary-value font-bold text-stone-900 tabular-nums">{printItems.length} Orang</span>
                   </div>
                   <div className="summary-item p-2 rounded border border-orange-300 bg-orange-50">
-                    <span className="summary-label text-[9px] text-orange-800 block">PERSONIL LEMBUR</span>
-                    <span className="summary-value font-bold text-orange-900">{dailyStats.lembur} Orang</span>
-                  </div>
-                  <div className="summary-item p-2 rounded border border-orange-300 bg-orange-50">
-                    <span className="summary-label text-[9px] text-orange-800 block">TOTAL JAM LEMBUR</span>
-                    <span className="summary-value font-bold text-orange-900">{dailyStats.totalLemburHoursDecimal} Jam</span>
+                    <span className="summary-label text-[9px] text-orange-800 block">
+                      {printStats.isOvertimeOnly ? 'TOTAL JAM LEMBUR' : 'TOTAL DURASI'}
+                    </span>
+                    <span className="summary-value font-bold text-orange-900 tabular-nums">
+                      {printStats.isOvertimeOnly
+                        ? `${printStats.totalLemburHoursDecimal} Jam`
+                        : `${printStats.totalHoursDecimal} Jam`}
+                    </span>
                   </div>
                 </div>
 
@@ -2004,7 +2261,9 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
                             <td className="py-2 px-3">
                               <span className="font-bold text-stone-950 block text-[11px]">{item.nama}</span>
                               <span className="text-[9px] text-stone-600 font-mono block">
-                                {item.jabatan || 'Workshop'} {item.nik ? `• NIK: ${item.nik}` : ''}
+                                {item.jabatan || 'Workshop'}
+                                {item.nik ? ` • NIK: ${item.nik}` : ''}
+                                {printIncludeAllDates && item.tanggal ? ` • ${item.tanggal}` : ''}
                               </span>
                             </td>
 
@@ -2059,7 +2318,7 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
                       {printItems.length === 0 && (
                         <tr>
                           <td colSpan={8} className="py-8 text-center text-stone-500 italic">
-                            Tidak ada personil catatan harian / lembur untuk tanggal {selectedDate}.
+                            Tidak ada catatan untuk filter status <strong>{printStats.filterLabel}</strong> ({printStats.periodLabel}).
                           </td>
                         </tr>
                       )}
@@ -2134,8 +2393,8 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
                     <button
                       type="button"
                       onClick={handleExportLemburJpg}
-                      disabled={isExportingJpg}
-                      className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-500 transition shadow-md whitespace-nowrap disabled:opacity-60"
+                      disabled={isExportingJpg || printItems.length === 0}
+                      className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-500 transition shadow-md whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       {isExportingJpg ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
@@ -2148,7 +2407,8 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
                     <button
                       type="button"
                       onClick={handleExportLemburPdf}
-                      className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white bg-rose-600 hover:bg-rose-500 transition shadow-md whitespace-nowrap"
+                      disabled={printItems.length === 0}
+                      className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white bg-rose-600 hover:bg-rose-500 transition shadow-md whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       <FileDown className="w-3.5 h-3.5 shrink-0" />
                       <span>Download PDF (.pdf)</span>
@@ -2156,16 +2416,24 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
 
                     <button
                       type="button"
-                      onClick={() =>
+                      disabled={printItems.length === 0}
+                      onClick={() => {
+                        const slug = printSelectedKeterangan.length > 0
+                          ? `_${printSelectedKeterangan.join('_').replace(/[^a-zA-Z0-9]+/g, '_')}`
+                          : '';
                         handleDirectPrintElement(
                           'printable-lembur-area',
-                          `Surat_Perintah_Lembur_PT_BATU_KALI_WELANG_AMPUH_ETIKA09_${selectedDate}`
-                        )
-                      }
-                      className="flex items-center gap-2 px-5 py-2 rounded-xl text-xs font-bold text-stone-950 bg-amber-500 hover:bg-amber-400 transition shadow-md shadow-amber-500/20 active:scale-95 whitespace-nowrap"
+                          `${printStats.isOvertimeOnly ? 'Surat_Perintah_Lembur' : 'Catatan_Harian_Manpower'}_PT_BATU_KALI_WELANG_AMPUH_ETIKA09${slug}_${selectedDate}`
+                        );
+                      }}
+                      className="flex items-center gap-2 px-5 py-2 rounded-xl text-xs font-bold text-stone-950 bg-amber-500 hover:bg-amber-400 transition shadow-md shadow-amber-500/20 active:scale-95 whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       <Printer className="w-4 h-4 shrink-0" />
-                      <span>Cetak Surat Perintah Lembur</span>
+                      <span>
+                        {printStats.isOvertimeOnly
+                          ? `Cetak Surat Perintah Lembur (${printItems.length})`
+                          : `Cetak Dokumen (${printItems.length})`}
+                      </span>
                     </button>
                   </>
                 )}
