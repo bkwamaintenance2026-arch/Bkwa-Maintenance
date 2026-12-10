@@ -167,7 +167,8 @@ export type ManpowerJabatan =
   | 'DRIVER FUEL TRUCK'
   | 'PETUGAS FOG'
   | 'PETUGAS INVENTORY'
-  | 'PKL';
+  | 'PKL'
+  | 'DEPARTEMEN LAIN';
 
 export const MANPOWER_JABATAN_OPTIONS: ManpowerJabatan[] = [
   'OWNER',
@@ -183,6 +184,7 @@ export const MANPOWER_JABATAN_OPTIONS: ManpowerJabatan[] = [
   'PETUGAS FOG',
   'PETUGAS INVENTORY',
   'PKL',
+  'DEPARTEMEN LAIN',
 ];
 
 export type StatusKaryawan = 
@@ -632,6 +634,7 @@ export interface FuelDistributionRecord {
   picFogName?: string;
   lokasi?: string;
   remark?: string;
+  catatan?: string;
   createdAt: string;
   updatedAt: string;
 }

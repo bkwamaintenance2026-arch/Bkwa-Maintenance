@@ -2083,7 +2083,7 @@ export const generateFuelOilTransactionsPDF = ({
               (Number(r.qty) || 0).toLocaleString('id-ID'),
               r.driverFtName || '-',
               r.picFogName || '-',
-              r.lokasi || r.remark || '-',
+              r.lokasi && r.remark ? `${r.lokasi}\nCatatan: ${r.remark}` : (r.lokasi || r.remark || '-'),
             ]);
           });
           distRows.push([
@@ -2139,7 +2139,7 @@ export const generateFuelOilTransactionsPDF = ({
               (Number(r.qty) || 0).toLocaleString('id-ID'),
               r.driverFtName || '-',
               r.picFogName || '-',
-              r.lokasi || r.remark || '-',
+              r.lokasi && r.remark ? `${r.lokasi}\nCatatan: ${r.remark}` : (r.lokasi || r.remark || '-'),
             ]);
           });
           distRows.push([
@@ -2184,7 +2184,7 @@ export const generateFuelOilTransactionsPDF = ({
             (Number(r.qty) || 0).toLocaleString('id-ID'),
             r.driverFtName || '-',
             r.picFogName || '-',
-            r.lokasi || r.remark || '-',
+            r.lokasi && r.remark ? `${r.lokasi}\nCatatan: ${r.remark}` : (r.lokasi || r.remark || '-'),
           ]);
         });
         distRows.push([

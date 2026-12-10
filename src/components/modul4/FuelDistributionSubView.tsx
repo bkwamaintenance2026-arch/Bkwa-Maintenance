@@ -30,7 +30,8 @@ import {
   Download,
   FileDown,
   Lock,
-  Eye
+  Eye,
+  FileText
 } from 'lucide-react';
 import { TimeInput24Hour } from '../common/TimeInput24Hour';
 import { PdfPreviewModal } from '../common/PdfPreviewModal';
@@ -238,12 +239,39 @@ export const FuelDistributionSubView: React.FC<FuelDistributionSubViewProps> = (
     }
   };
 
-  // Handler saat memilih Operator (semua jabatan)
-  const handleSelectOperator = (name: string) => {
-    setOperatorName(name);
-    const found = allOperatorsList.find((m) => m.nama === name);
+  // Handler saat memilih Operator (semua jabatan atau input manual non-manpower)
+  const isManualOperator = useMemo(() => {
+    const trimmed = operatorName.trim();
+    if (!trimmed) return false;
+    return !allOperatorsList.some((m) => m.nama === trimmed);
+  }, [operatorName, allOperatorsList]);
+
+  const handleSelectOperator = (value: string) => {
+    if (value === '__MANUAL__') {
+      if (allOperatorsList.some((m) => m.nama === operatorName)) {
+        setOperatorName('');
+      }
+      setOperatorJabatan('Non-List Manpower / Departemen Lain');
+      return;
+    }
+    setOperatorName(value);
+    const found = allOperatorsList.find((m) => m.nama === value);
     if (found) {
       setOperatorJabatan(found.jabatan || '');
+    } else if (!value) {
+      setOperatorJabatan('');
+    }
+  };
+
+  const handleManualOperatorChange = (val: string) => {
+    setOperatorName(val);
+    const found = allOperatorsList.find((m) => m.nama.toLowerCase() === val.trim().toLowerCase());
+    if (found) {
+      setOperatorJabatan(found.jabatan || '');
+    } else if (val.trim()) {
+      setOperatorJabatan('Non-List Manpower / Departemen Lain');
+    } else {
+      setOperatorJabatan('');
     }
   };
 
@@ -329,7 +357,7 @@ export const FuelDistributionSubView: React.FC<FuelDistributionSubViewProps> = (
     setDriverFtName(item.driverFtName || '');
     setPicFogName(item.picFogName || '');
     setLokasi(item.lokasi || 'Tambang -Front Pit');
-    setRemark(item.remark || '');
+    setRemark(item.remark || item.catatan || '');
     setErrorMsg('');
     setShowModal(true);
   };
@@ -435,7 +463,11 @@ export const FuelDistributionSubView: React.FC<FuelDistributionSubViewProps> = (
         item.namaAlat.toLowerCase().includes(q) ||
         (item.jenisAlat || '').toLowerCase().includes(q) ||
         item.operatorName.toLowerCase().includes(q) ||
-        (item.lokasi || '').toLowerCase().includes(q);
+        (item.operatorJabatan || '').toLowerCase().includes(q) ||
+        (item.driverFtName || '').toLowerCase().includes(q) ||
+        (item.picFogName || '').toLowerCase().includes(q) ||
+        (item.lokasi || '').toLowerCase().includes(q) ||
+        (item.remark || item.catatan || '').toLowerCase().includes(q);
 
       const matchUnit = filterUnit === 'ALL' || (item.cnAlat || '').trim().toUpperCase() === filterUnit.trim().toUpperCase();
       const matchRange = matchesDateRange(item.tanggal, startDate, endDate);
@@ -510,6 +542,7 @@ export const FuelDistributionSubView: React.FC<FuelDistributionSubViewProps> = (
       item.driverFtName || '-',
       item.picFogName || '-',
       item.lokasi || '-',
+      item.remark || item.catatan || '-',
     ];
 
     let pdfRows: (string | number)[][] = [];
@@ -545,6 +578,7 @@ export const FuelDistributionSubView: React.FC<FuelDistributionSubViewProps> = (
         'Driver FT',
         'PIC FOG',
         'Lokasi Pit',
+        'Catatan',
       ],
       rows: pdfRows,
       groups: pdfGroups,
@@ -560,22 +594,23 @@ export const FuelDistributionSubView: React.FC<FuelDistributionSubViewProps> = (
         },
         {
           content: '',
-          colSpan: 3,
+          colSpan: 4,
           styles: { fillColor: [30, 41, 59] },
         },
       ],
       columnStyles: {
-        0: { cellWidth: 8, halign: 'center' },
-        1: { cellWidth: 22, fontStyle: 'bold' },
-        2: { cellWidth: 22, halign: 'center' },
-        3: { cellWidth: 34 },
-        4: { cellWidth: 28 },
-        5: { cellWidth: 16, halign: 'right' },
-        6: { cellWidth: 30, halign: 'center' },
-        7: { cellWidth: 20, halign: 'right', fontStyle: 'bold' },
-        8: { cellWidth: 26 },
-        9: { cellWidth: 26 },
-        10: { cellWidth: 'auto' },
+        0: { cellWidth: 7, halign: 'center' },
+        1: { cellWidth: 19, fontStyle: 'bold' },
+        2: { cellWidth: 20, halign: 'center' },
+        3: { cellWidth: 30 },
+        4: { cellWidth: 25 },
+        5: { cellWidth: 14, halign: 'right' },
+        6: { cellWidth: 26, halign: 'center' },
+        7: { cellWidth: 18, halign: 'right', fontStyle: 'bold' },
+        8: { cellWidth: 22 },
+        9: { cellWidth: 22 },
+        10: { cellWidth: 24 },
+        11: { cellWidth: 'auto' },
       },
       kpis: [
         { label: 'Total Bon Transaksi', value: `${filteredList.length} Lembar Bon`, accent: 'slate' },
@@ -598,23 +633,25 @@ export const FuelDistributionSubView: React.FC<FuelDistributionSubViewProps> = (
     if (!canExport || filteredList.length === 0) {
       return;
     }
-    const headers = ['NO BON', 'TANGGAL', 'JAM', 'JENIS ALAT', 'CN ALAT', 'NAMA ALAT', 'HM/KM', 'QTY SOLAR', 'SATUAN', 'LOKASI', 'OPERATOR', 'JABATAN OPERATOR', 'FLOWMETER AWAL', 'FLOWMETER AKHIR', 'STATUS'];
+    const headers = ['NO BON', 'TANGGAL', 'JAM', 'JENIS ALAT', 'CN ALAT', 'NAMA ALAT', 'HM PENGISIAN', 'QTY SOLAR', 'SATUAN', 'LOKASI', 'OPERATOR', 'JABATAN OPERATOR', 'FLOWMETER START', 'FLOWMETER STOP', 'DRIVER FT', 'PIC FOG', 'CATATAN'];
     const rows = filteredList.map((item) => [
-      `"${item.noBon}"`,
+      `"${(item.noBon || '').replace(/"/g, '""')}"`,
       `"${item.tanggal}"`,
       `"${item.jam || ''}"`,
-      `"${item.jenisAlat || '-'}"`,
-      `"${item.cnAlat}"`,
+      `"${(item.jenisAlat || '-').replace(/"/g, '""')}"`,
+      `"${(item.cnAlat || '').replace(/"/g, '""')}"`,
       `"${(item.namaAlat || '').replace(/"/g, '""')}"`,
-      `"${item.hmKm ?? ''}"`,
-      `"${item.qty}"`,
-      `"${item.satuan || 'Ltr'}"`,
+      `"${item.hmPengisian ?? item.hm ?? 0}"`,
+      `"${item.qty ?? 0}"`,
+      `"Ltr"`,
       `"${(item.lokasi || '').replace(/"/g, '""')}"`,
-      `"${item.operatorName}"`,
-      `"${item.operatorJabatan || '-'}"`,
-      `"${item.flowmeterAwal ?? ''}"`,
-      `"${item.flowmeterAkhir ?? ''}"`,
-      `"${item.status || 'SELESAI'}"`,
+      `"${(item.operatorName || '').replace(/"/g, '""')}"`,
+      `"${(item.operatorJabatan || '-').replace(/"/g, '""')}"`,
+      `"${item.flowmeterStart ?? 0}"`,
+      `"${item.flowmeterStop ?? 0}"`,
+      `"${(item.driverFtName || '-').replace(/"/g, '""')}"`,
+      `"${(item.picFogName || '-').replace(/"/g, '""')}"`,
+      `"${(item.remark || item.catatan || '').replace(/"/g, '""')}"`,
     ]);
     const csv = '\uFEFF' + [
       `"PT BATU KALI WELANG AMPUH - LAPORAN DISTRIBUSI BBM SOLAR"`,
@@ -657,7 +694,7 @@ export const FuelDistributionSubView: React.FC<FuelDistributionSubViewProps> = (
             <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-stone-400" />
             <input
               type="text"
-              placeholder="Cari No Bon, CN Alat, Operator..."
+              placeholder="Cari No Bon, CN, Operator, Catatan..."
               value={searchTerm}
               onChange={(e) => setSearchTerm(e.target.value)}
               className="pl-9 pr-3 py-2 bg-stone-950/80 border border-stone-800 rounded-xl text-xs text-stone-200 placeholder-stone-500 focus:outline-none focus:border-orange-500/50 w-56 sm:w-64"
@@ -833,6 +870,7 @@ export const FuelDistributionSubView: React.FC<FuelDistributionSubViewProps> = (
                 <th className="py-3 px-3">Driver FT</th>
                 <th className="py-3 px-3">PIC FOG</th>
                 <th className="py-3 px-3">Lokasi Pit</th>
+                <th className="py-3 px-3 min-w-[160px]">Catatan</th>
                 <th className="py-3 px-3 text-center">Aksi</th>
               </tr>
             </thead>
@@ -842,7 +880,7 @@ export const FuelDistributionSubView: React.FC<FuelDistributionSubViewProps> = (
                   <React.Fragment key={grp.key}>
                     {/* Header Group */}
                     <tr className="bg-blue-950/40 border-y border-blue-500/30">
-                      <td colSpan={11} className="py-2 px-3 font-mono font-bold text-blue-300 text-xs">
+                      <td colSpan={12} className="py-2 px-3 font-mono font-bold text-blue-300 text-xs">
                         ▸ {sortBy === 'UNIT' ? `UNIT: ${grp.label}` : grp.label} ({grp.items.length} Bon Transaksi)
                       </td>
                     </tr>
@@ -898,6 +936,15 @@ export const FuelDistributionSubView: React.FC<FuelDistributionSubViewProps> = (
                             {item.lokasi || 'Tambang -Front Pit'}
                           </span>
                         </td>
+                        <td className="py-3 px-3 max-w-[220px]">
+                          {item.remark || item.catatan ? (
+                            <div className="text-[11px] text-amber-200/95 bg-amber-950/30 border border-amber-500/20 rounded-lg px-2 py-1 whitespace-pre-wrap break-words leading-snug">
+                              {item.remark || item.catatan}
+                            </div>
+                          ) : (
+                            <span className="text-stone-600 font-mono">-</span>
+                          )}
+                        </td>
                         <td className="py-3 px-3 text-center">
                           <div className="flex items-center justify-center gap-1.5">
                             <button
@@ -938,7 +985,7 @@ export const FuelDistributionSubView: React.FC<FuelDistributionSubViewProps> = (
                       <td className="py-2 px-3 text-right font-black text-amber-400 text-sm">
                         {grp.subtotalLtr.toLocaleString('id-ID')} Ltr
                       </td>
-                      <td colSpan={4}></td>
+                      <td colSpan={5}></td>
                     </tr>
                   </React.Fragment>
                 ))
@@ -995,6 +1042,15 @@ export const FuelDistributionSubView: React.FC<FuelDistributionSubViewProps> = (
                         {item.lokasi || 'Tambang -Front Pit'}
                       </span>
                     </td>
+                    <td className="py-3 px-3 max-w-[220px]">
+                      {item.remark || item.catatan ? (
+                        <div className="text-[11px] text-amber-200/95 bg-amber-950/30 border border-amber-500/20 rounded-lg px-2 py-1 whitespace-pre-wrap break-words leading-snug">
+                          {item.remark || item.catatan}
+                        </div>
+                      ) : (
+                        <span className="text-stone-600 font-mono">-</span>
+                      )}
+                    </td>
                     <td className="py-3 px-3 text-center">
                       <div className="flex items-center justify-center gap-1.5">
                         <button
@@ -1031,7 +1087,7 @@ export const FuelDistributionSubView: React.FC<FuelDistributionSubViewProps> = (
 
               {filteredList.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="py-8 text-center text-stone-500">
+                  <td colSpan={12} className="py-8 text-center text-stone-500">
                     Belum ada data transaksi bon pengisian fuel untuk unit alat yang sesuai filter.
                   </td>
                 </tr>
@@ -1043,7 +1099,7 @@ export const FuelDistributionSubView: React.FC<FuelDistributionSubViewProps> = (
                   <td className="py-3 px-3 text-right font-black text-amber-400 text-base">
                     {totalFilteredQty.toLocaleString('id-ID')} Ltr
                   </td>
-                  <td colSpan={4}></td>
+                  <td colSpan={5}></td>
                 </tr>
               )}
             </tbody>
@@ -1264,29 +1320,29 @@ export const FuelDistributionSubView: React.FC<FuelDistributionSubViewProps> = (
 
               {/* Baris 3: 6. Nama Operator (DropDown semua Jabatan) & HM Pengisian */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {/* 6. Nama Operator (DropDown) semua Jabatan */}
+                {/* 6. Nama Operator (DropDown semua Jabatan atau Input Manual Non-Manpower) */}
                 <div className="space-y-1">
                   <label className="block text-stone-300 font-semibold mb-1 flex items-center justify-between">
                     <span className="flex items-center gap-1.5">
                       <User className="w-3.5 h-3.5 text-blue-400" />
-                      <span>6. Nama Operator (DropDown Semua Jabatan)</span>
+                      <span>6. Nama Operator / Penerima</span>
                     </span>
                     <span className="text-amber-400">*</span>
                   </label>
                   <select
-                    required
-                    value={operatorName}
+                    value={isManualOperator ? '__MANUAL__' : operatorName}
                     onChange={(e) => handleSelectOperator(e.target.value)}
                     className="w-full px-3 py-2 bg-stone-950 border border-stone-800 rounded-xl text-stone-100 font-semibold focus:outline-none focus:border-orange-500/60"
                   >
                     <option value="">-- Pilih Operator / Personil (Semua Jabatan Modul 2) --</option>
+                    <option value="__MANUAL__">✎ Input Manual (Orang Tidak Terdaftar di List Manpower)</option>
                     {allOperatorsList.map((m) => (
                       <option key={m.id || m.nama} value={m.nama}>
                         {m.nama} — [{m.jabatan || 'KARYAWAN'}]
                       </option>
                     ))}
                   </select>
-                  <div className="flex items-center justify-between gap-2 mt-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2 mt-1">
                     <div className="flex items-center gap-1.5">
                       <span className="text-[10.5px] font-mono text-stone-400">Jabatan:</span>
                       <span className="px-2 py-0.5 rounded-lg bg-blue-500/20 text-blue-300 border border-blue-500/30 text-[10.5px] font-mono font-bold">
@@ -1295,10 +1351,11 @@ export const FuelDistributionSubView: React.FC<FuelDistributionSubViewProps> = (
                     </div>
                     <input
                       type="text"
-                      placeholder="Atau ketik nama manual..."
+                      required
+                      placeholder="Ketik nama manual jika tidak ada di list..."
                       value={operatorName}
-                      onChange={(e) => setOperatorName(e.target.value)}
-                      className="w-44 px-2 py-0.5 bg-stone-900 border border-stone-800 rounded-lg text-stone-300 text-[11px] focus:outline-none focus:border-orange-500/60 placeholder:text-stone-600"
+                      onChange={(e) => handleManualOperatorChange(e.target.value)}
+                      className="flex-1 min-w-[170px] px-2.5 py-1 bg-stone-900 border border-stone-800 rounded-lg text-stone-200 text-[11px] focus:outline-none focus:border-orange-500/60 placeholder:text-stone-600"
                     />
                   </div>
                 </div>
@@ -1438,18 +1495,22 @@ export const FuelDistributionSubView: React.FC<FuelDistributionSubViewProps> = (
                 </div>
               </div>
 
-              {/* Baris 6: Remark */}
-              <div>
-                <label className="block text-stone-300 font-semibold mb-1">
-                  Catatan Tambahan
+              {/* Baris 6: Catatan (Personil Non-Manpower & Keterangan) */}
+              <div className="p-3.5 bg-amber-950/15 border border-amber-500/25 rounded-xl">
+                <label className="block text-amber-300 font-semibold mb-1 flex items-center gap-1.5">
+                  <FileText className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Catatan (Personil Non-List Manpower / Keterangan Tambahan)</span>
                 </label>
                 <textarea
                   rows={2}
-                  placeholder="Catatan kondisi tangki alat, filter solar, target pengisian, dll"
+                  placeholder="Catat nama orang/operator yang tidak terdaftar di List Manpower, departemen terkait, atau keterangan kondisi pengisian..."
                   value={remark}
                   onChange={(e) => setRemark(e.target.value)}
-                  className="w-full px-3 py-2 bg-stone-950 border border-stone-800 rounded-xl text-stone-200 placeholder-stone-600 focus:outline-none focus:border-orange-500/60"
+                  className="w-full px-3 py-2 bg-stone-950 border border-stone-800 rounded-xl text-stone-200 placeholder-stone-600 focus:outline-none focus:border-amber-500/60"
                 />
+                <p className="text-[10px] text-stone-400 mt-1">
+                  Akan ditampilkan di kolom Catatan tabel Distribusi Fuel, CSV Export, dan Print Preview PDF.
+                </p>
               </div>
 
               </div>
