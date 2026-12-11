@@ -20,6 +20,12 @@ import {
   PurchaseRequest
 } from '../types';
 import { ReportSignatories } from './reportSignatories';
+import {
+  FogReportCategory,
+  FogConsumptionUnitRow,
+  formatShortDateHeader,
+  formatConsumptionStatusLabel,
+} from './fogConsumptionReport';
 
 export interface GeneratedPDFResult {
   doc: jsPDF;
@@ -5578,6 +5584,528 @@ export const generateMasterPartCatalogPDF = ({
 
   return { doc, blob, blobUrl, filename, download };
 };
+
+export interface GenerateFogConsumptionPdfParams {
+  category: FogReportCategory;
+  periodeLabel: string;
+  filterJenisLabel: string;
+  filterUnitLabel: string;
+  dateColumns: string[];
+  rows: FogConsumptionUnitRow[];
+  summary: {
+    totalUnits: number;
+    unitsWithActivity: number;
+    totalQtyAll: number;
+    wajarCount: number;
+    borosCount: number;
+    anomalyHmCount: number;
+    noHmCount: number;
+    noStandardCount: number;
+  };
+  signatories: {
+    pembuatName: string;
+    pembuatJabatan: string;
+    diperiksaName: string;
+    diperiksaJabatan: string;
+    disetujuiName: string;
+    disetujuiJabatan: string;
+  };
+  currentUser: UserAccount;
+}
+
+export const generateFogConsumptionReportPDF = ({
+  category,
+  periodeLabel,
+  filterJenisLabel,
+  filterUnitLabel,
+  dateColumns,
+  rows,
+  summary,
+  signatories,
+  currentUser,
+}: GenerateFogConsumptionPdfParams): GeneratedPDFResult => {
+  const doc = new jsPDF({
+    orientation: 'landscape',
+    unit: 'mm',
+    format: 'a4',
+  });
+
+  const nowStr = new Date().toLocaleString('id-ID', { hour12: false });
+  const exporterName = currentUser?.fullName || currentUser?.username || 'Admin FOG';
+  const darkTextColor: [number, number, number] = [30, 41, 59];
+  const grayTextColor: [number, number, number] = [100, 116, 139];
+
+  const categoryTitle =
+    category === 'FUEL'
+      ? 'FUEL (SOLAR)'
+      : category === 'OIL'
+      ? 'OLI (PELUMAS)'
+      : 'GREASE (GEMUK)';
+
+  const accentColor: [number, number, number] =
+    category === 'FUEL'
+      ? [180, 83, 9]
+      : category === 'OIL'
+      ? [5, 150, 105]
+      : [161, 98, 7];
+
+  const unitSatuan = category === 'GREASE' ? 'Kg' : 'Ltr';
+
+  const drawHeader = (isFirstPage: boolean) => {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(...grayTextColor);
+    doc.text('PT BATU KALI WELANG AMPUH • QUARRY PURWOSARI, PASURUAN', 14, 12);
+
+    doc.setFontSize(8);
+    doc.setTextColor(...accentColor);
+    doc.text(`LAPORAN KONSUMSI FOG • ${categoryTitle}`, 283, 12, { align: 'right' });
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(isFirstPage ? 13.5 : 11);
+    doc.setTextColor(...darkTextColor);
+    doc.text(
+      `LAPORAN HARIAN & EVALUASI KONSUMSI ${categoryTitle} PER UNIT`,
+      148.5,
+      19,
+      { align: 'center' }
+    );
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(...grayTextColor);
+    doc.text(
+      `Periode: ${periodeLabel}  |  Jenis Unit: ${filterJenisLabel}  |  No Unit: ${filterUnitLabel}  |  Dicetak: ${nowStr} (${exporterName})`,
+      148.5,
+      25,
+      { align: 'center' }
+    );
+
+    doc.setDrawColor(...accentColor);
+    doc.setLineWidth(0.5);
+    doc.line(14, 28, 283, 28);
+  };
+
+  drawHeader(true);
+  let curY = 32;
+
+  // KPI Boxes
+  const kpis: { label: string; value: string; accent: 'slate' | 'emerald' | 'rose' | 'amber' | 'blue' }[] =
+    category === 'FUEL'
+      ? [
+          { label: 'Unit Tampil (Aktif)', value: `${summary.totalUnits} Unit (${summary.unitsWithActivity} Isi)`, accent: 'slate' },
+          { label: `Total Pemakaian ${categoryTitle}`, value: `${summary.totalQtyAll.toLocaleString('id-ID')} ${unitSatuan}`, accent: 'amber' },
+          { label: 'Status Wajar', value: `${summary.wajarCount} Unit`, accent: 'emerald' },
+          { label: 'Boros / Anomali HM', value: `${summary.borosCount} Boros • ${summary.anomalyHmCount} Anomali`, accent: 'rose' },
+          { label: 'Belum Ada HM / Std', value: `${summary.noHmCount} No HM • ${summary.noStandardCount} No Std`, accent: 'blue' },
+        ]
+      : [
+          { label: 'Unit Tampil', value: `${summary.totalUnits} Unit`, accent: 'slate' },
+          { label: 'Unit Mengisi di Periode', value: `${summary.unitsWithActivity} Unit`, accent: 'blue' },
+          { label: `Total Pemakaian ${categoryTitle}`, value: `${summary.totalQtyAll.toLocaleString('id-ID')} ${unitSatuan}`, accent: 'emerald' },
+        ];
+
+  const gap = 3;
+  const totalW = 269;
+  const cardW = (totalW - gap * (kpis.length - 1)) / kpis.length;
+  kpis.forEach((kpi, idx) => {
+    const x = 14 + idx * (cardW + gap);
+    doc.setFillColor(248, 250, 252);
+    doc.setDrawColor(203, 213, 225);
+    doc.setLineWidth(0.25);
+    doc.roundedRect(x, curY, cardW, 12.5, 1.5, 1.5, 'FD');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(6.2);
+    doc.setTextColor(...grayTextColor);
+    doc.text(kpi.label.toUpperCase(), x + 2.5, curY + 4.3);
+
+    doc.setFontSize(8.8);
+    if (kpi.accent === 'emerald') doc.setTextColor(5, 150, 105);
+    else if (kpi.accent === 'blue') doc.setTextColor(37, 99, 235);
+    else if (kpi.accent === 'rose') doc.setTextColor(225, 29, 72);
+    else if (kpi.accent === 'amber') doc.setTextColor(180, 83, 9);
+    else doc.setTextColor(...darkTextColor);
+
+    doc.text(kpi.value, x + 2.5, curY + 9.8);
+  });
+  curY += 16.5;
+
+  // Bagian A: Matriks Harian Per Tanggal (dipecah per 10 tanggal agar kolom terbaca lega)
+  const chunkSize = 10;
+  const dateChunks: string[][] = [];
+  for (let i = 0; i < dateColumns.length; i += chunkSize) {
+    dateChunks.push(dateColumns.slice(i, i + chunkSize));
+  }
+
+  if (rows.length === 0) {
+    autoTable(doc, {
+      startY: curY,
+      head: [['No', 'No Unit', 'Jenis Unit', 'Keterangan']],
+      body: [['-', '-', '-', 'Tidak ada data unit sesuai filter aktif.']],
+      theme: 'grid',
+      headStyles: { fillColor: accentColor, textColor: [255, 255, 255], fontSize: 7.5 },
+      margin: { left: 14, right: 14 },
+    });
+    // @ts-ignore
+    curY = (doc.lastAutoTable?.finalY || curY + 15) + 8;
+  } else {
+    dateChunks.forEach((chunk, chunkIdx) => {
+      if (chunkIdx > 0) {
+        doc.addPage();
+        drawHeader(false);
+        curY = 32;
+      }
+
+      const rangeDesc =
+        chunk.length > 0
+          ? `${formatShortDateHeader(chunk[0])} s/d ${formatShortDateHeader(chunk[chunk.length - 1])}`
+          : '-';
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8.5);
+      doc.setTextColor(...darkTextColor);
+      doc.text(
+        `MATRIKS PENGISIAN HARIAN (${rangeDesc}) — Format per sel: Qty (${unitSatuan}) / HM`,
+        14,
+        curY
+      );
+      curY += 2.5;
+
+      const headRow = [
+        'No',
+        'No Unit',
+        'Jenis Unit',
+        ...chunk.map((d) => formatShortDateHeader(d)),
+        `Subtotal\n(${unitSatuan})`,
+      ];
+
+      const bodyRows = rows.map((r, rIdx) => {
+        let chunkQty = 0;
+        const cells = chunk.map((d) => {
+          const c = r.dailyCells[d];
+          if (!c || (c.totalQty === 0 && c.latestHm === null)) {
+            return { content: '-', styles: { halign: 'center' as const, textColor: [148, 163, 184] as [number, number, number] } };
+          }
+          chunkQty += c.totalQty;
+          const hmStr = c.latestHm !== null ? `HM ${c.latestHm.toLocaleString('id-ID')}` : 'HM -';
+          const ratioStr =
+            category === 'FUEL' && c.maxRatioOnDay !== null ? `\n(${c.maxRatioOnDay.toFixed(1)} L/HM)` : '';
+          const text = `${c.totalQty.toLocaleString('id-ID')} ${unitSatuan}\n${hmStr}${ratioStr}`;
+
+          if (c.hasHmAnomaly) {
+            return {
+              content: text,
+              styles: {
+                halign: 'center' as const,
+                fillColor: [254, 243, 199] as [number, number, number],
+                textColor: [180, 83, 9] as [number, number, number],
+                fontStyle: 'bold' as const,
+              },
+            };
+          }
+          if (c.hasOverStandard) {
+            return {
+              content: text,
+              styles: {
+                halign: 'center' as const,
+                fillColor: [254, 226, 226] as [number, number, number],
+                textColor: [185, 28, 28] as [number, number, number],
+                fontStyle: 'bold' as const,
+              },
+            };
+          }
+          return {
+            content: text,
+            styles: { halign: 'center' as const, textColor: [15, 23, 42] as [number, number, number] },
+          };
+        });
+
+        return [
+          String(rIdx + 1),
+          r.noUnit,
+          r.jenisUnit,
+          ...cells,
+          chunkQty > 0 ? chunkQty.toLocaleString('id-ID') : '-',
+        ];
+      });
+
+      const colStyles: Record<number, any> = {
+        0: { cellWidth: 8, halign: 'center' },
+        1: { cellWidth: 22, fontStyle: 'bold' },
+        2: { cellWidth: 27 },
+      };
+      const subColIdx = 3 + chunk.length;
+      colStyles[subColIdx] = { cellWidth: 18, halign: 'right', fontStyle: 'bold' };
+
+      autoTable(doc, {
+        startY: curY,
+        head: [headRow],
+        body: bodyRows,
+        theme: 'grid',
+        headStyles: {
+          fillColor: accentColor,
+          textColor: [255, 255, 255],
+          fontSize: 6.5,
+          fontStyle: 'bold',
+          halign: 'center',
+          valign: 'middle',
+          cellPadding: 1.4,
+        },
+        styles: {
+          fontSize: 6.1,
+          cellPadding: 1.2,
+          textColor: darkTextColor,
+          lineColor: [226, 232, 240],
+          lineWidth: 0.2,
+          valign: 'middle',
+        },
+        columnStyles: colStyles,
+        margin: { left: 14, right: 14 },
+      });
+
+      // @ts-ignore
+      curY = (doc.lastAutoTable?.finalY || curY + 20) + 6;
+    });
+
+    // Bagian B: Rekapitulasi Total & Evaluasi Konsumsi (halaman baru agar rapi & jelas)
+    if (curY > 140 || dateChunks.length > 0) {
+      doc.addPage();
+      drawHeader(false);
+      curY = 32;
+    }
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(9);
+    doc.setTextColor(...darkTextColor);
+    doc.text(
+      category === 'FUEL'
+        ? 'REKAPITULASI & EVALUASI KONSUMSI FUEL (METODE INTERVAL: HM TERAKHIR - HM SEBELUMNYA)'
+        : `REKAPITULASI PEMAKAIAN ${categoryTitle} PER UNIT`,
+      14,
+      curY
+    );
+    curY += 3;
+
+    if (category === 'FUEL') {
+      const evalHeaders = [
+        'No',
+        'No Unit',
+        'Jenis Unit',
+        'Nama Alat',
+        'Total Qty\n(Ltr)',
+        'HM Seblm',
+        'HM Terakhir',
+        'Selisih\n(ΔHM)',
+        'Qty Akhir\n(Ltr)',
+        'Aktual\n(Ltr/HM)',
+        'Standar\n(Ltr/HM)',
+        'Status Evaluasi',
+      ];
+
+      const evalBody = rows.map((r, idx) => {
+        const statusText = formatConsumptionStatusLabel(r.status);
+        let statusStyle: any = { halign: 'center', fontStyle: 'bold', textColor: [100, 116, 139] };
+        if (r.status === 'WAJAR') {
+          statusStyle = { halign: 'center', fontStyle: 'bold', fillColor: [220, 252, 231], textColor: [21, 128, 61] };
+        } else if (r.status === 'BOROS') {
+          statusStyle = { halign: 'center', fontStyle: 'bold', fillColor: [254, 226, 226], textColor: [185, 28, 28] };
+        } else if (r.status === 'ANOMALY_HM') {
+          statusStyle = { halign: 'center', fontStyle: 'bold', fillColor: [254, 243, 199], textColor: [180, 83, 9] };
+        }
+
+        const extraNote =
+          r.periodBorosCount > 0 && r.status === 'WAJAR'
+            ? `${statusText}\n(${r.periodBorosCount}x boros sblm)`
+            : statusText;
+
+        return [
+          String(idx + 1),
+          r.noUnit,
+          r.jenisUnit,
+          r.namaAlat,
+          r.totalQtyPeriod > 0 ? r.totalQtyPeriod.toLocaleString('id-ID') : '-',
+          r.lastPrevHm !== null ? r.lastPrevHm.toLocaleString('id-ID') : '-',
+          r.lastHm !== null ? r.lastHm.toLocaleString('id-ID') : '-',
+          r.lastDeltaHm !== null ? r.lastDeltaHm.toLocaleString('id-ID') : '-',
+          r.lastFillQty !== null ? r.lastFillQty.toLocaleString('id-ID') : '-',
+          r.actualConsumption !== null ? r.actualConsumption.toFixed(2) : '-',
+          r.standardLimit !== null ? r.standardLimit.toFixed(2) : '-',
+          { content: extraNote, styles: statusStyle },
+        ];
+      });
+
+      autoTable(doc, {
+        startY: curY,
+        head: [evalHeaders],
+        body: evalBody,
+        theme: 'grid',
+        headStyles: {
+          fillColor: accentColor,
+          textColor: [255, 255, 255],
+          fontSize: 7,
+          fontStyle: 'bold',
+          halign: 'center',
+          valign: 'middle',
+          cellPadding: 1.6,
+        },
+        styles: {
+          fontSize: 6.7,
+          cellPadding: 1.5,
+          textColor: darkTextColor,
+          lineColor: [226, 232, 240],
+          lineWidth: 0.2,
+          valign: 'middle',
+        },
+        columnStyles: {
+          0: { cellWidth: 8, halign: 'center' },
+          1: { cellWidth: 22, fontStyle: 'bold' },
+          2: { cellWidth: 28 },
+          3: { cellWidth: 38 },
+          4: { cellWidth: 20, halign: 'right', fontStyle: 'bold' },
+          5: { cellWidth: 20, halign: 'right' },
+          6: { cellWidth: 20, halign: 'right' },
+          7: { cellWidth: 18, halign: 'right' },
+          8: { cellWidth: 18, halign: 'right' },
+          9: { cellWidth: 20, halign: 'right', fontStyle: 'bold' },
+          10: { cellWidth: 20, halign: 'right' },
+          11: { cellWidth: 37, halign: 'center' },
+        },
+        margin: { left: 14, right: 14 },
+      });
+    } else {
+      const evalHeaders = [
+        'No',
+        'No Unit',
+        'Jenis Unit',
+        'Nama Alat',
+        'Jumlah Isi',
+        `Total Qty (${unitSatuan})`,
+        'HM Awal Periode',
+        'HM Akhir Periode',
+        'Varian Terpakai',
+      ];
+      const evalBody = rows.map((r, idx) => [
+        String(idx + 1),
+        r.noUnit,
+        r.jenisUnit,
+        r.namaAlat,
+        String(r.fillCountPeriod),
+        r.totalQtyPeriod > 0 ? r.totalQtyPeriod.toLocaleString('id-ID') : '-',
+        r.firstHmPeriod !== null ? r.firstHmPeriod.toLocaleString('id-ID') : '-',
+        r.lastHmPeriod !== null ? r.lastHmPeriod.toLocaleString('id-ID') : '-',
+        r.variantsUsed.length > 0 ? r.variantsUsed.join(', ') : '-',
+      ]);
+
+      autoTable(doc, {
+        startY: curY,
+        head: [evalHeaders],
+        body: evalBody,
+        theme: 'grid',
+        headStyles: {
+          fillColor: accentColor,
+          textColor: [255, 255, 255],
+          fontSize: 7,
+          fontStyle: 'bold',
+          halign: 'center',
+          valign: 'middle',
+          cellPadding: 1.6,
+        },
+        styles: {
+          fontSize: 6.8,
+          cellPadding: 1.5,
+          textColor: darkTextColor,
+          lineColor: [226, 232, 240],
+          lineWidth: 0.2,
+          valign: 'middle',
+        },
+        columnStyles: {
+          0: { cellWidth: 8, halign: 'center' },
+          1: { cellWidth: 24, fontStyle: 'bold' },
+          2: { cellWidth: 32 },
+          3: { cellWidth: 48 },
+          4: { cellWidth: 18, halign: 'center' },
+          5: { cellWidth: 26, halign: 'right', fontStyle: 'bold' },
+          6: { cellWidth: 24, halign: 'right' },
+          7: { cellWidth: 24, halign: 'right' },
+          8: { cellWidth: 65 },
+        },
+        margin: { left: 14, right: 14 },
+      });
+    }
+
+    // @ts-ignore
+    curY = (doc.lastAutoTable?.finalY || curY + 20) + 8;
+  }
+
+  // Lembar Pengesahan 3 Pihak FOG
+  if (curY > 158) {
+    doc.addPage();
+    curY = 22;
+  }
+
+  const pembuatClean = (signatories.pembuatName || '').trim() || '....................................';
+  const pembuatJab = (signatories.pembuatJabatan || 'Administrasi FOG').trim();
+  const diperiksaClean = (signatories.diperiksaName || '').trim() || '....................................';
+  const diperiksaJab = (signatories.diperiksaJabatan || 'Administrasi Inventory').trim();
+  const disetujuiClean = (signatories.disetujuiName || 'Dodik Mariyadi').trim();
+  const disetujuiJab = (signatories.disetujuiJabatan || 'Kabag Workshop').trim();
+
+  const sigPositions = [
+    { title: 'Di Buat Oleh,', name: pembuatClean, jab: pembuatJab, sub: 'Administrasi Workshop / FOG', x: 55 },
+    { title: 'Diperiksa Oleh,', name: diperiksaClean, jab: diperiksaJab, sub: 'Administrasi Workshop / Inventory', x: 148.5 },
+    { title: 'Disetujui Oleh,', name: disetujuiClean, jab: disetujuiJab, sub: 'Kabag Workshop PT BKWA', x: 242 },
+  ];
+
+  sigPositions.forEach((sig) => {
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(8);
+    doc.setTextColor(...darkTextColor);
+    doc.text(sig.title, sig.x, curY + 3, { align: 'center' });
+
+    doc.setFontSize(7.5);
+    doc.setTextColor(...grayTextColor);
+    doc.text(sig.jab, sig.x, curY + 7, { align: 'center' });
+
+    doc.setDrawColor(100, 116, 139);
+    doc.setLineWidth(0.3);
+    doc.line(sig.x - 30, curY + 21, sig.x + 30, curY + 21);
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(...darkTextColor);
+    doc.text(`( ${sig.name} )`, sig.x, curY + 25, { align: 'center' });
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.setTextColor(...grayTextColor);
+    doc.text(sig.sub, sig.x, curY + 29, { align: 'center' });
+  });
+
+  // Footer halaman
+  const totalPages = doc.getNumberOfPages();
+  for (let i = 1; i <= totalPages; i++) {
+    doc.setPage(i);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7);
+    doc.setTextColor(...grayTextColor);
+    doc.text(
+      `PT BATU KALI WELANG AMPUH • Report Konsumsi ${categoryTitle} (${periodeLabel}) • Halaman ${i} dari ${totalPages}`,
+      148.5,
+      203,
+      { align: 'center' }
+    );
+  }
+
+  const cleanDate = new Date().toISOString().split('T')[0];
+  const filename = `Report_Konsumsi_${category}_PT_BKWA_${cleanDate}.pdf`;
+  const blob = doc.output('blob');
+  const blobUrl = URL.createObjectURL(blob);
+  const download = () => doc.save(filename);
+
+  return { doc, blob, blobUrl, filename, download };
+};
+
 
 
 

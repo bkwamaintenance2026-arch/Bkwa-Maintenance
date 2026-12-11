@@ -1,0 +1,1534 @@
+import React, { useState, useMemo, useEffect } from 'react';
+import {
+  AssetUnit,
+  FuelDistributionRecord,
+  OutFieldFuelRecord,
+  OilDistributionRecord,
+  GreaseDistributionRecord,
+  ManpowerData,
+  UserAccount,
+  FuelConsumptionStandardsMap,
+  FuelConsumptionStandardEntry,
+} from '../../types';
+import {
+  computeFogConsumptionMatrix,
+  FogReportCategory,
+  FogConsumptionUnitRow,
+  FogDailyCell,
+  FuelConsumptionEvalStatus,
+  formatShortDateHeader,
+  formatConsumptionStatusLabel,
+} from '../../utils/fogConsumptionReport';
+import {
+  getFuelConsumptionStandards,
+  saveFuelConsumptionStandards,
+  normalizeJenisUnitKey,
+  isDeveloper,
+  canUserExportModule,
+  canUserPrintPreviewModule,
+} from '../../utils/storage';
+import { generateFogConsumptionReportPDF } from '../../utils/pdfGenerator';
+import { PdfPreviewModal } from '../common/PdfPreviewModal';
+import { FogValidationBar, useFogSignatories } from './FogValidationBar';
+import { formatPeriodeLabel } from './FogDateRangeBar';
+import {
+  Fuel,
+  Droplet,
+  Package,
+  SlidersHorizontal,
+  Lock,
+  Eye,
+  FileDown,
+  FileSpreadsheet,
+  Search,
+  RotateCcw,
+  CheckCircle2,
+  AlertTriangle,
+  XCircle,
+  HelpCircle,
+  X,
+  Save,
+  Calendar,
+  TrendingUp,
+  Info,
+  ShieldCheck,
+  Filter,
+} from 'lucide-react';
+
+interface FogConsumptionReportSubViewProps {
+  units: AssetUnit[];
+  fuelDistributions: FuelDistributionRecord[];
+  outFieldFuelRecords: OutFieldFuelRecord[];
+  oilDistributions: OilDistributionRecord[];
+  greaseDistributions: GreaseDistributionRecord[];
+  manpowerList: ManpowerData[];
+  currentUser: UserAccount;
+}
+
+export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewProps> = ({
+  units,
+  fuelDistributions,
+  outFieldFuelRecords,
+  oilDistributions,
+  greaseDistributions,
+  manpowerList,
+  currentUser,
+}) => {
+  const isDev = isDeveloper(currentUser);
+  const canExport = isDev || canUserExportModule(currentUser, 4);
+  const canPrintPreview = isDev || canUserPrintPreviewModule(currentUser, 4);
+
+  // Default periode: Bulan berjalan saat ini (tgl 1 s/d hari ini)
+  const today = new Date();
+  const curY = today.getFullYear();
+  const curM = String(today.getMonth() + 1).padStart(2, '0');
+  const curD = String(today.getDate()).padStart(2, '0');
+  const todayStr = `${curY}-${curM}-${curD}`;
+  const firstDayOfMonthStr = `${curY}-${curM}-01`;
+
+  const [category, setCategory] = useState<FogReportCategory>('FUEL');
+  const [startDate, setStartDate] = useState<string>(firstDayOfMonthStr);
+  const [endDate, setEndDate] = useState<string>(todayStr);
+  const [selectedJenis, setSelectedJenis] = useState<string>('ALL');
+  const [selectedUnit, setSelectedUnit] = useState<string>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | FuelConsumptionEvalStatus>('ALL');
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [onlyUnitsWithTransactions, setOnlyUnitsWithTransactions] = useState<boolean>(false);
+
+  // Standar Konsumsi Fuel per Jenis Unit
+  const [standards, setStandards] = useState<FuelConsumptionStandardsMap>(() =>
+    getFuelConsumptionStandards()
+  );
+  const [showStandardsModal, setShowStandardsModal] = useState(false);
+  const [draftStandards, setDraftStandards] = useState<
+    Record<string, { jenisUnit: string; value: string; catatan: string }>
+  >({});
+  const [standardsFeedback, setStandardsFeedback] = useState<{
+    type: 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  // Modal Inspect Detail Interval per Unit (View-Only)
+  const [inspectedRow, setInspectedRow] = useState<FogConsumptionUnitRow | null>(null);
+
+  // Validasi 3 Pihak & PDF Preview
+  const { signatories, resolved, updateSignatories, saveSignatories } = useFogSignatories(
+    manpowerList,
+    currentUser
+  );
+  const [showPdfPreview, setShowPdfPreview] = useState(false);
+  const [previewPdfUrl, setPreviewPdfUrl] = useState<string | null>(null);
+  const [previewFilename, setPreviewFilename] = useState('');
+  const [previewDownloadFn, setPreviewDownloadFn] = useState<(() => void) | null>(null);
+
+  // Sinkronisasi saat standar diperbarui dari Cloud atau Developer lain
+  useEffect(() => {
+    const syncHandler = () => {
+      setStandards(getFuelConsumptionStandards());
+    };
+    window.addEventListener('bkwa-fuel-standards-updated', syncHandler);
+    window.addEventListener('bkwa-firestore-synced', syncHandler);
+    return () => {
+      window.removeEventListener('bkwa-fuel-standards-updated', syncHandler);
+      window.removeEventListener('bkwa-firestore-synced', syncHandler);
+    };
+  }, []);
+
+  // Hitung matriks laporan
+  const matrix = useMemo(() => {
+    return computeFogConsumptionMatrix({
+      category,
+      units,
+      fuelDistributions,
+      outFieldFuelRecords,
+      oilDistributions,
+      greaseDistributions,
+      standards,
+      startDate,
+      endDate,
+      selectedJenis,
+      selectedUnit,
+      searchQuery,
+      onlyUnitsWithTransactions,
+      statusFilter,
+    });
+  }, [
+    category,
+    units,
+    fuelDistributions,
+    outFieldFuelRecords,
+    oilDistributions,
+    greaseDistributions,
+    standards,
+    startDate,
+    endDate,
+    selectedJenis,
+    selectedUnit,
+    searchQuery,
+    onlyUnitsWithTransactions,
+    statusFilter,
+  ]);
+
+  // Daftar No Unit yang mengikuti Jenis Unit terpilih agar dropdown cepat
+  const availableUnitOptions = useMemo(() => {
+    if (selectedJenis === 'ALL') return matrix.distinctNoUnits;
+    const normJenis = normalizeJenisUnitKey(selectedJenis);
+    const matchingFromAssets = units
+      .filter((u) => normalizeJenisUnitKey(u.jenis) === normJenis)
+      .map((u) => (u.cnNew || '').trim())
+      .filter((cn): cn is string => Boolean(cn));
+    const set = new Set<string>(matchingFromAssets);
+    matrix.rows.forEach((r) => {
+      if (normalizeJenisUnitKey(r.jenisUnit) === normJenis && r.noUnit) set.add(r.noUnit);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'id', { numeric: true }));
+  }, [selectedJenis, matrix.distinctNoUnits, matrix.rows, units]);
+
+  // Reset selectedUnit jika tidak cocok dengan jenis unit baru
+  useEffect(() => {
+    if (selectedUnit !== 'ALL' && !availableUnitOptions.includes(selectedUnit)) {
+      setSelectedUnit('ALL');
+    }
+  }, [selectedJenis, availableUnitOptions, selectedUnit]);
+
+  const periodeLabel = useMemo(
+    () => formatPeriodeLabel(startDate, endDate),
+    [startDate, endDate]
+  );
+
+  // Quick date presets
+  const applyPreset = (preset: 'TODAY' | 'LAST_7' | 'THIS_MONTH' | 'LAST_MONTH' | 'ALL') => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    const t = `${y}-${m}-${d}`;
+
+    if (preset === 'TODAY') {
+      setStartDate(t);
+      setEndDate(t);
+    } else if (preset === 'LAST_7') {
+      const p = new Date();
+      p.setDate(p.getDate() - 6);
+      setStartDate(p.toISOString().split('T')[0]);
+      setEndDate(t);
+    } else if (preset === 'THIS_MONTH') {
+      setStartDate(`${y}-${m}-01`);
+      setEndDate(t);
+    } else if (preset === 'LAST_MONTH') {
+      const prev = new Date(y, now.getMonth() - 1, 1);
+      const py = prev.getFullYear();
+      const pm = String(prev.getMonth() + 1).padStart(2, '0');
+      const lastDay = new Date(y, now.getMonth(), 0).getDate();
+      setStartDate(`${py}-${pm}-01`);
+      setEndDate(`${py}-${pm}-${String(lastDay).padStart(2, '0')}`);
+    } else {
+      setStartDate('');
+      setEndDate('');
+    }
+  };
+
+  const handleResetFilters = () => {
+    setStartDate(firstDayOfMonthStr);
+    setEndDate(todayStr);
+    setSelectedJenis('ALL');
+    setSelectedUnit('ALL');
+    setStatusFilter('ALL');
+    setSearchQuery('');
+    setOnlyUnitsWithTransactions(false);
+  };
+
+  // Hitung jumlah unit per Jenis Unit untuk modal standar Developer
+  const jenisUnitCounts = useMemo(() => {
+    const map = new Map<string, { label: string; count: number }>();
+    units.forEach((u) => {
+      const label = (u.jenis || 'Lainnya').trim() || 'Lainnya';
+      const key = normalizeJenisUnitKey(label);
+      const cur = map.get(key) || { label, count: 0 };
+      cur.count += 1;
+      map.set(key, cur);
+    });
+    matrix.distinctJenisUnits.forEach((j) => {
+      const key = normalizeJenisUnitKey(j);
+      if (!map.has(key)) {
+        map.set(key, { label: j, count: 0 });
+      }
+    });
+    (Object.entries(standards) as [string, FuelConsumptionStandardEntry][]).forEach(([key, entry]) => {
+      if (!map.has(key)) {
+        map.set(key, { label: entry.jenisUnit || key, count: 0 });
+      }
+    });
+    return Array.from(map.entries()).sort((a, b) => a[1].label.localeCompare(b[1].label, 'id'));
+  }, [units, matrix.distinctJenisUnits, standards]);
+
+  const handleOpenStandardsModal = () => {
+    if (!isDev) return;
+    const nextDraft: Record<string, { jenisUnit: string; value: string; catatan: string }> = {};
+    jenisUnitCounts.forEach(([key, meta]) => {
+      const existing = standards[key];
+      nextDraft[key] = {
+        jenisUnit: existing?.jenisUnit || meta.label,
+        value: existing ? String(existing.maxLtrPerHm) : '',
+        catatan: existing?.catatan || '',
+      };
+    });
+    setDraftStandards(nextDraft);
+    setStandardsFeedback(null);
+    setShowStandardsModal(true);
+  };
+
+  const handleSaveStandards = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isDev) return;
+
+    const toSave: FuelConsumptionStandardsMap = {};
+    const now = new Date().toISOString();
+    const updater = currentUser.fullName || currentUser.username || 'Developer';
+
+    (
+      Object.entries(draftStandards) as [
+        string,
+        { jenisUnit: string; value: string; catatan: string },
+      ][]
+    ).forEach(([key, entry]) => {
+      const num = Number(String(entry.value).replace(',', '.'));
+      if (!Number.isNaN(num) && num > 0) {
+        toSave[key] = {
+          jenisUnit: entry.jenisUnit,
+          maxLtrPerHm: Number(num.toFixed(2)),
+          catatan: entry.catatan.trim() || undefined,
+          updatedAt: now,
+          updatedBy: updater,
+        };
+      }
+    });
+
+    const res = saveFuelConsumptionStandards(toSave, currentUser);
+    if (res.success) {
+      setStandards(res.standards);
+      setStandardsFeedback({ type: 'success', text: res.message });
+      setTimeout(() => {
+        setShowStandardsModal(false);
+        setStandardsFeedback(null);
+      }, 1000);
+    } else {
+      setStandardsFeedback({ type: 'error', text: res.message });
+    }
+  };
+
+  // Print Preview & Download PDF
+  const buildPdf = () => {
+    return generateFogConsumptionReportPDF({
+      category,
+      periodeLabel,
+      filterJenisLabel: selectedJenis === 'ALL' ? 'Semua Jenis Unit' : selectedJenis,
+      filterUnitLabel: selectedUnit === 'ALL' ? 'Semua No Unit' : selectedUnit,
+      dateColumns: matrix.dateColumns,
+      rows: matrix.rows,
+      summary: matrix.summary,
+      signatories,
+      currentUser,
+    });
+  };
+
+  const handleOpenPdfPreview = () => {
+    if (!canPrintPreview) return;
+    if (previewPdfUrl) URL.revokeObjectURL(previewPdfUrl);
+    const res = buildPdf();
+    setPreviewPdfUrl(res.blobUrl);
+    setPreviewFilename(res.filename);
+    setPreviewDownloadFn(() => res.download);
+    setShowPdfPreview(true);
+  };
+
+  const handleDirectDownloadPdf = () => {
+    if (!canExport) return;
+    const res = buildPdf();
+    res.download();
+    setTimeout(() => URL.revokeObjectURL(res.blobUrl), 3000);
+  };
+
+  // Export CSV
+  const handleExportCsv = () => {
+    if (!canExport) return;
+    const sep = ',';
+    const esc = (val: unknown) => {
+      const s = String(val ?? '');
+      return `"${s.replace(/"/g, '""')}"`;
+    };
+    const unitSatuan = category === 'GREASE' ? 'Kg' : 'Ltr';
+
+    const dateHeaders = matrix.dateColumns.flatMap((d) => [
+      `${d} Qty (${unitSatuan})`,
+      `${d} HM`,
+      ...(category === 'FUEL' ? [`${d} Rasio (Ltr/HM)`] : []),
+    ]);
+
+    const tailHeaders =
+      category === 'FUEL'
+        ? [
+            `Total Qty (${unitSatuan})`,
+            'HM Sebelumnya',
+            'HM Terakhir',
+            'Selisih HM',
+            'Qty Isi Terakhir (Ltr)',
+            'Aktual Konsumsi (Ltr/HM)',
+            'Standar Maks (Ltr/HM)',
+            'Status Evaluasi',
+            'Kejadian Boros Periode',
+            'Kejadian Anomali HM Periode',
+          ]
+        : [
+            `Total Qty (${unitSatuan})`,
+            'Jumlah Pengisian',
+            'HM Awal Periode',
+            'HM Akhir Periode',
+            'Varian Terpakai',
+          ];
+
+    const headers = ['No', 'No Unit', 'Jenis Unit', 'Nama Alat', ...dateHeaders, ...tailHeaders];
+    const lines = [headers.map(esc).join(sep)];
+
+    matrix.rows.forEach((r, idx) => {
+      const dayCols = matrix.dateColumns.flatMap((d) => {
+        const c = r.dailyCells[d];
+        if (!c) {
+          return category === 'FUEL' ? ['', '', ''] : ['', ''];
+        }
+        return [
+          c.totalQty,
+          c.latestHm ?? '',
+          ...(category === 'FUEL'
+            ? [c.hasHmAnomaly ? 'ANOMALI HM' : c.maxRatioOnDay !== null ? c.maxRatioOnDay.toFixed(2) : '']
+            : []),
+        ];
+      });
+
+      const tailCols =
+        category === 'FUEL'
+          ? [
+              r.totalQtyPeriod,
+              r.lastPrevHm ?? '',
+              r.lastHm ?? '',
+              r.lastDeltaHm ?? '',
+              r.lastFillQty ?? '',
+              r.actualConsumption !== null ? r.actualConsumption.toFixed(2) : '',
+              r.standardLimit !== null ? r.standardLimit.toFixed(2) : '',
+              formatConsumptionStatusLabel(r.status),
+              r.periodBorosCount,
+              r.periodAnomalyHmCount,
+            ]
+          : [
+              r.totalQtyPeriod,
+              r.fillCountPeriod,
+              r.firstHmPeriod ?? '',
+              r.lastHmPeriod ?? '',
+              r.variantsUsed.join('; '),
+            ];
+
+      lines.push([idx + 1, r.noUnit, r.jenisUnit, r.namaAlat, ...dayCols, ...tailCols].map(esc).join(sep));
+    });
+
+    const csvContent = '\uFEFF' + lines.join('\r\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Report_Konsumsi_${category}_PT_BKWA_${new Date().toISOString().split('T')[0]}.csv`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  };
+
+  // Detail histori interval unit terpilih (untuk modal inspeksi View-Only)
+  const inspectedIntervals = useMemo(() => {
+    if (!inspectedRow) return [];
+    const list: Array<{
+      tanggal: string;
+      jam: string;
+      prevTanggal: string;
+      prevHm: number;
+      currHm: number;
+      deltaHm: number;
+      qty: number;
+      ratio: number | null;
+      isHmAnomaly: boolean;
+      isOverStandard: boolean;
+      sourceLabel: string;
+    }> = [];
+    (Object.values(inspectedRow.dailyCells) as FogDailyCell[]).forEach((cell) => {
+      cell.intervals.forEach((iv) => list.push(iv));
+    });
+    return list.sort((a, b) => a.tanggal.localeCompare(b.tanggal) || a.jam.localeCompare(b.jam));
+  }, [inspectedRow]);
+
+  const unitSatuan = category === 'GREASE' ? 'Kg' : 'Ltr';
+
+  const renderStatusBadge = (row: FogConsumptionUnitRow) => {
+    if (row.status === 'WAJAR') {
+      return (
+        <div className="flex flex-col items-center gap-0.5">
+          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-400 border border-emerald-500/30 text-[10px] font-mono font-black uppercase">
+            <CheckCircle2 className="w-3 h-3 shrink-0" />
+            <span>Wajar</span>
+          </span>
+          {(row.periodBorosCount > 0 || row.periodAnomalyHmCount > 0) && (
+            <span className="text-[9px] font-mono text-amber-400 font-bold whitespace-nowrap">
+              {row.periodBorosCount > 0 ? `${row.periodBorosCount}x boros sblm` : `${row.periodAnomalyHmCount}x anomali HM`}
+            </span>
+          )}
+        </div>
+      );
+    }
+    if (row.status === 'BOROS') {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-500/20 text-rose-400 border border-rose-500/40 text-[10px] font-mono font-black uppercase">
+          <XCircle className="w-3 h-3 shrink-0" />
+          <span>Boros</span>
+        </span>
+      );
+    }
+    if (row.status === 'ANOMALY_HM') {
+      return (
+        <span
+          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-mono font-black uppercase"
+          title="HM pengisian terakhir <= HM pengisian sebelumnya"
+        >
+          <AlertTriangle className="w-3 h-3 shrink-0" />
+          <span>Anomali HM</span>
+        </span>
+      );
+    }
+    if (row.status === 'NO_STANDARD') {
+      return (
+        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-blue-500/15 text-blue-300 border border-blue-500/30 text-[10px] font-mono font-bold">
+          <HelpCircle className="w-3 h-3 shrink-0" />
+          <span>Belum Ada Std</span>
+        </span>
+      );
+    }
+    return (
+      <span
+        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-stone-800 text-stone-400 border border-stone-700 text-[10px] font-mono font-semibold"
+        title="Minimal butuh 2 catatan HM > 0 untuk menghitung selisih HM"
+      >
+        <Info className="w-3 h-3 shrink-0" />
+        <span>Belum Ada Data HM</span>
+      </span>
+    );
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* ========================================================================= */}
+      {/* 1. HEADER BANNER & MODE SELECTOR + ACTION BUTTONS */}
+      {/* ========================================================================= */}
+      <div className="bg-stone-900/90 border border-stone-800 rounded-3xl p-5 sm:p-6 shadow-2xl relative overflow-hidden">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="px-2.5 py-0.5 rounded-md text-[10px] font-mono font-black bg-amber-500/20 text-amber-400 border border-amber-500/30 uppercase">
+                Report Konsumsi FOG
+              </span>
+              {isDev ? (
+                <span className="px-2.5 py-0.5 rounded-md text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
+                  <ShieldCheck className="w-3 h-3" />
+                  <span>Developer: Akses Standar Fuel</span>
+                </span>
+              ) : (
+                <span className="px-2.5 py-0.5 rounded-md text-[10px] font-mono font-bold bg-stone-800 text-stone-300 border border-stone-700 flex items-center gap-1">
+                  <Lock className="w-3 h-3 text-stone-400" />
+                  <span>View-Only Report</span>
+                </span>
+              )}
+            </div>
+
+            <h2 className="text-lg sm:text-xl font-black text-stone-100 font-mono tracking-wide uppercase flex items-center gap-2">
+              <TrendingUp className="w-5 h-5 text-amber-400 shrink-0" />
+              <span>LAPORAN HARIAN &amp; EVALUASI KONSUMSI FOG PER UNIT</span>
+            </h2>
+            <p className="text-xs text-stone-400 max-w-3xl leading-relaxed">
+              Menggabungkan seluruh pengisian dari <strong>Distribution Fuel</strong>,{' '}
+              <strong>Out Field Fuel (SPBU Luar)</strong>, <strong>Distribution Oli</strong>, dan{' '}
+              <strong>Grease</strong> (termasuk Dump Truck). Evaluasi Fuel dihitung dari{' '}
+              <strong className="text-amber-300">
+                Qty Terakhir ÷ (HM Terakhir − HM Pengisian Sebelumnya)
+              </strong>{' '}
+              agar anomali langsung terdeteksi.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {isDev ? (
+              <button
+                id="btn-open-fuel-standards-modal"
+                type="button"
+                onClick={handleOpenStandardsModal}
+                className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-mono font-black text-xs transition shadow-lg shadow-amber-500/20 whitespace-nowrap"
+              >
+                <SlidersHorizontal className="w-4 h-4" />
+                <span>Atur Standar Konsumsi Fuel</span>
+              </button>
+            ) : (
+              <div
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-stone-950 border border-stone-800 text-stone-400 text-[11px] font-mono whitespace-nowrap"
+                title="Pengisian standar konsumsi hanya dapat dilakukan oleh akun Developer"
+              >
+                <Lock className="w-3.5 h-3.5 text-stone-500" />
+                <span>Standar: Khusus Developer</span>
+              </div>
+            )}
+
+            {canPrintPreview && (
+              <button
+                id="btn-preview-pdf-fog-consumption"
+                type="button"
+                onClick={handleOpenPdfPreview}
+                className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-100 border border-stone-700 font-mono font-bold text-xs transition whitespace-nowrap"
+              >
+                <Eye className="w-4 h-4 text-amber-400" />
+                <span>Preview PDF</span>
+              </button>
+            )}
+
+            {canExport && (
+              <>
+                <button
+                  id="btn-download-pdf-fog-consumption"
+                  type="button"
+                  onClick={handleDirectDownloadPdf}
+                  className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 font-mono font-bold text-xs transition whitespace-nowrap"
+                >
+                  <FileDown className="w-4 h-4" />
+                  <span>PDF</span>
+                </button>
+                <button
+                  id="btn-export-csv-fog-consumption"
+                  type="button"
+                  onClick={handleExportCsv}
+                  className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-blue-500/15 hover:bg-blue-500/25 text-blue-300 border border-blue-500/30 font-mono font-bold text-xs transition whitespace-nowrap"
+                >
+                  <FileSpreadsheet className="w-4 h-4" />
+                  <span>CSV</span>
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Selector Kategori: Fuel | Oli | Grease */}
+        <div className="mt-5 pt-4 border-t border-stone-800/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="inline-flex p-1 bg-stone-950 border border-stone-800 rounded-xl gap-1 w-fit">
+            <button
+              id="btn-fog-mode-fuel"
+              type="button"
+              onClick={() => setCategory('FUEL')}
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-mono font-bold transition ${
+                category === 'FUEL'
+                  ? 'bg-amber-500 text-stone-950 shadow'
+                  : 'text-stone-400 hover:text-stone-200'
+              }`}
+            >
+              <Fuel className="w-3.5 h-3.5" />
+              <span>FUEL (Solar)</span>
+            </button>
+
+            <button
+              id="btn-fog-mode-oil"
+              type="button"
+              onClick={() => setCategory('OIL')}
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-mono font-bold transition ${
+                category === 'OIL'
+                  ? 'bg-emerald-500 text-stone-950 shadow'
+                  : 'text-stone-400 hover:text-stone-200'
+              }`}
+            >
+              <Droplet className="w-3.5 h-3.5" />
+              <span>OLI (Pelumas)</span>
+            </button>
+
+            <button
+              id="btn-fog-mode-grease"
+              type="button"
+              onClick={() => setCategory('GREASE')}
+              className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-mono font-bold transition ${
+                category === 'GREASE'
+                  ? 'bg-yellow-500 text-stone-950 shadow'
+                  : 'text-stone-400 hover:text-stone-200'
+              }`}
+            >
+              <Package className="w-3.5 h-3.5" />
+              <span>GREASE (Gemuk)</span>
+            </button>
+          </div>
+
+          <div className="text-[11px] font-mono text-stone-400 flex flex-wrap items-center gap-3">
+            <span>
+              Periode: <strong className="text-stone-200">{periodeLabel}</strong>
+            </span>
+            <span>•</span>
+            <span>
+              Kolom Tanggal:{' '}
+              <strong className="text-amber-400">{matrix.dateColumns.length} hari</strong>
+              {matrix.isCompactDateMode && ' (hanya tgl bertransaksi)'}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* ========================================================================= */}
+      {/* 2. KPI RINGKASAN */}
+      {/* ========================================================================= */}
+      {category === 'FUEL' ? (
+        <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+          <div className="bg-stone-900/90 border border-stone-800 rounded-2xl p-4">
+            <div className="text-[10px] font-mono uppercase text-stone-400 font-bold">
+              Unit Tampil (Aktif)
+            </div>
+            <div className="mt-1 text-2xl font-black font-mono tabular-nums text-stone-100">
+              {matrix.summary.totalUnits}
+              <span className="text-xs font-normal text-stone-400 ml-1.5">
+                ({matrix.summary.unitsWithActivity} isi)
+              </span>
+            </div>
+          </div>
+
+          <div className="bg-stone-900/90 border border-stone-800 rounded-2xl p-4">
+            <div className="text-[10px] font-mono uppercase text-amber-400 font-bold">
+              Total Solar Terdistribusi
+            </div>
+            <div className="mt-1 text-2xl font-black font-mono tabular-nums text-amber-400">
+              {matrix.summary.totalQtyAll.toLocaleString('id-ID')}{' '}
+              <span className="text-xs font-normal text-stone-400">Ltr</span>
+            </div>
+          </div>
+
+          <div className="bg-stone-900/90 border border-emerald-500/30 rounded-2xl p-4">
+            <div className="text-[10px] font-mono uppercase text-emerald-400 font-bold">
+              Konsumsi Wajar
+            </div>
+            <div className="mt-1 text-2xl font-black font-mono tabular-nums text-emerald-400">
+              {matrix.summary.wajarCount}{' '}
+              <span className="text-xs font-normal text-stone-400">Unit</span>
+            </div>
+          </div>
+
+          <div className="bg-stone-900/90 border border-rose-500/30 rounded-2xl p-4">
+            <div className="text-[10px] font-mono uppercase text-rose-400 font-bold">
+              Boros / Anomali HM
+            </div>
+            <div className="mt-1 text-2xl font-black font-mono tabular-nums text-rose-400">
+              {matrix.summary.borosCount}{' '}
+              <span className="text-xs font-normal text-stone-400">Boros</span>
+              <span className="text-sm text-amber-400 ml-2">
+                / {matrix.summary.anomalyHmCount} HM!
+              </span>
+            </div>
+          </div>
+
+          <div className="bg-stone-900/90 border border-stone-800 rounded-2xl p-4 col-span-2 lg:col-span-1">
+            <div className="text-[10px] font-mono uppercase text-stone-400 font-bold">
+              Belum Ada HM / Std
+            </div>
+            <div className="mt-1 text-2xl font-black font-mono tabular-nums text-stone-300">
+              {matrix.summary.noHmCount}{' '}
+              <span className="text-xs font-normal text-stone-500">No HM</span>
+              {matrix.summary.noStandardCount > 0 && (
+                <span className="text-xs text-blue-400 ml-2">
+                  • {matrix.summary.noStandardCount} No Std
+                </span>
+              )}
+            </div>
+          </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="bg-stone-900/90 border border-stone-800 rounded-2xl p-4">
+            <div className="text-[10px] font-mono uppercase text-stone-400 font-bold">
+              Total Unit Terdaftar / Tampil
+            </div>
+            <div className="mt-1 text-2xl font-black font-mono tabular-nums text-stone-100">
+              {matrix.summary.totalUnits} <span className="text-xs text-stone-400">Unit</span>
+            </div>
+          </div>
+          <div className="bg-stone-900/90 border border-stone-800 rounded-2xl p-4">
+            <div className="text-[10px] font-mono uppercase text-blue-400 font-bold">
+              Unit Mengisi di Periode Ini
+            </div>
+            <div className="mt-1 text-2xl font-black font-mono tabular-nums text-blue-400">
+              {matrix.summary.unitsWithActivity}{' '}
+              <span className="text-xs text-stone-400">Unit</span>
+            </div>
+          </div>
+          <div className="bg-stone-900/90 border border-emerald-500/30 rounded-2xl p-4">
+            <div className="text-[10px] font-mono uppercase text-emerald-400 font-bold">
+              Total Pemakaian {category === 'OIL' ? 'Oli' : 'Grease'}
+            </div>
+            <div className="mt-1 text-2xl font-black font-mono tabular-nums text-emerald-400">
+              {matrix.summary.totalQtyAll.toLocaleString('id-ID')}{' '}
+              <span className="text-xs text-stone-400">{unitSatuan}</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* 3. FILTER JENIS UNIT, NO UNIT, TANGGAL & PENCARIAN */}
+      {/* ========================================================================= */}
+      <div className="bg-stone-900/90 border border-stone-800 rounded-2xl p-4 space-y-3.5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2.5 border-b border-stone-800">
+          <div className="flex items-center gap-2">
+            <Filter className="w-4 h-4 text-amber-400" />
+            <span className="text-xs font-mono font-bold uppercase text-stone-100">
+              Filter Laporan &amp; Pencetakan
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10px] font-mono text-stone-500 uppercase mr-1">Cepat:</span>
+            {[
+              { id: 'TODAY', label: 'Hari Ini' },
+              { id: 'LAST_7', label: '7 Hari' },
+              { id: 'THIS_MONTH', label: 'Bulan Berjalan' },
+              { id: 'LAST_MONTH', label: 'Bulan Lalu' },
+              { id: 'ALL', label: 'Semua Tgl' },
+            ].map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => applyPreset(p.id as any)}
+                className="px-2.5 py-1 rounded-lg text-[10px] font-mono font-bold bg-stone-800 hover:bg-stone-700 text-stone-300 border border-stone-700 transition"
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          {/* Tanggal Mulai */}
+          <div>
+            <label className="block text-[10px] font-mono font-bold uppercase text-stone-400 mb-1">
+              Dari Tanggal
+            </label>
+            <div className="relative">
+              <input
+                id="filter-fog-report-start"
+                type="date"
+                value={startDate}
+                onChange={(e) => setStartDate(e.target.value)}
+                className="w-full bg-stone-950 border border-stone-800 rounded-xl px-3 py-2 text-xs font-mono text-stone-200 focus:outline-none focus:border-amber-500"
+              />
+              <Calendar className="w-3.5 h-3.5 text-stone-500 absolute right-3 top-2.5 pointer-events-none" />
+            </div>
+          </div>
+
+          {/* Tanggal Selesai */}
+          <div>
+            <label className="block text-[10px] font-mono font-bold uppercase text-stone-400 mb-1">
+              Sampai Tanggal
+            </label>
+            <div className="relative">
+              <input
+                id="filter-fog-report-end"
+                type="date"
+                value={endDate}
+                onChange={(e) => setEndDate(e.target.value)}
+                className="w-full bg-stone-950 border border-stone-800 rounded-xl px-3 py-2 text-xs font-mono text-stone-200 focus:outline-none focus:border-amber-500"
+              />
+              <Calendar className="w-3.5 h-3.5 text-stone-500 absolute right-3 top-2.5 pointer-events-none" />
+            </div>
+          </div>
+
+          {/* Filter Jenis Unit */}
+          <div>
+            <label className="block text-[10px] font-mono font-bold uppercase text-amber-400 mb-1">
+              Jenis Unit
+            </label>
+            <select
+              id="filter-fog-report-jenis"
+              value={selectedJenis}
+              onChange={(e) => setSelectedJenis(e.target.value)}
+              className="w-full bg-stone-950 border border-stone-800 rounded-xl px-3 py-2 text-xs font-mono text-stone-200 focus:outline-none focus:border-amber-500 cursor-pointer"
+            >
+              <option value="ALL">Semua Jenis Unit ({matrix.distinctJenisUnits.length})</option>
+              {matrix.distinctJenisUnits.map((j) => (
+                <option key={j} value={j}>
+                  {j}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Filter No Unit */}
+          <div>
+            <label className="block text-[10px] font-mono font-bold uppercase text-amber-400 mb-1">
+              No Unit (CN)
+            </label>
+            <select
+              id="filter-fog-report-unit"
+              value={selectedUnit}
+              onChange={(e) => setSelectedUnit(e.target.value)}
+              className="w-full bg-stone-950 border border-stone-800 rounded-xl px-3 py-2 text-xs font-mono text-stone-200 focus:outline-none focus:border-amber-500 cursor-pointer"
+            >
+              <option value="ALL">Semua No Unit ({availableUnitOptions.length})</option>
+              {availableUnitOptions.map((cn) => (
+                <option key={cn} value={cn}>
+                  {cn}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Pencarian */}
+          <div>
+            <label className="block text-[10px] font-mono font-bold uppercase text-stone-400 mb-1">
+              Cari Cepat
+            </label>
+            <div className="relative">
+              <input
+                id="filter-fog-report-search"
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="No Unit / Nama Alat..."
+                className="w-full bg-stone-950 border border-stone-800 rounded-xl pl-8 pr-7 py-2 text-xs font-mono text-stone-200 placeholder-stone-600 focus:outline-none focus:border-amber-500"
+              />
+              <Search className="w-3.5 h-3.5 text-stone-500 absolute left-2.5 top-2.5 pointer-events-none" />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-2 top-2.5 text-stone-500 hover:text-stone-300"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-3 pt-1 text-[11px] font-mono">
+          <div className="flex flex-wrap items-center gap-3">
+            <label className="inline-flex items-center gap-2 cursor-pointer text-stone-300 select-none">
+              <input
+                type="checkbox"
+                checked={onlyUnitsWithTransactions}
+                onChange={(e) => setOnlyUnitsWithTransactions(e.target.checked)}
+                className="rounded border-stone-700 bg-stone-950 text-amber-500 focus:ring-amber-500"
+              />
+              <span>Hanya tampilkan unit yang ada pengisian di periode ini</span>
+            </label>
+
+            {category === 'FUEL' && (
+              <div className="flex items-center gap-1.5">
+                <span className="text-stone-500">Status:</span>
+                <select
+                  value={statusFilter}
+                  onChange={(e) => setStatusFilter(e.target.value as any)}
+                  className="bg-stone-950 border border-stone-800 rounded-lg px-2 py-1 text-[11px] font-mono text-stone-200 focus:outline-none focus:border-amber-500"
+                >
+                  <option value="ALL">Semua Status</option>
+                  <option value="WAJAR">Wajar</option>
+                  <option value="BOROS">Boros</option>
+                  <option value="ANOMALY_HM">Anomali HM</option>
+                  <option value="NO_HM">Belum Ada Data HM</option>
+                  <option value="NO_STANDARD">Standar Belum Diatur</option>
+                </select>
+              </div>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={handleResetFilters}
+            className="flex items-center gap-1 text-stone-400 hover:text-amber-400 transition"
+          >
+            <RotateCcw className="w-3 h-3" />
+            <span>Reset Filter</span>
+          </button>
+        </div>
+      </div>
+
+      {/* ========================================================================= */}
+      {/* 4. VALIDASI 3 PIHAK FOG (UNTUK TANDA TANGAN PDF) */}
+      {/* ========================================================================= */}
+      <FogValidationBar
+        manpowerList={manpowerList}
+        signatories={signatories}
+        administrasiList={resolved.administrasiList}
+        kabagList={resolved.kabagList}
+        onChange={updateSignatories}
+        onSave={saveSignatories}
+        accentColor={category === 'OIL' ? 'emerald' : 'amber'}
+      />
+
+      {/* ========================================================================= */}
+      {/* 5. TABEL MATRIKS HARIAN PER NO UNIT */}
+      {/* ========================================================================= */}
+      <div className="bg-stone-900/95 border border-stone-800 rounded-2xl shadow-2xl overflow-hidden">
+        <div className="px-4 py-3 border-b border-stone-800 bg-stone-950/70 flex flex-wrap items-center justify-between gap-2">
+          <div className="text-xs font-mono font-bold text-stone-200">
+            MATRIKS HARIAN KONSUMSI {category === 'FUEL' ? 'FUEL SOLAR' : category === 'OIL' ? 'OLI' : 'GREASE'}{' '}
+            <span className="text-stone-500 font-normal ml-1">
+              ({matrix.rows.length} baris No Unit • klik baris unit untuk rincian interval)
+            </span>
+          </div>
+          {category === 'FUEL' && (
+            <div className="flex flex-wrap items-center gap-3 text-[10px] font-mono text-stone-400">
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded-sm bg-emerald-500/40 border border-emerald-500 inline-block" />
+                Wajar
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded-sm bg-rose-500/40 border border-rose-500 inline-block" />
+                Boros (&gt; Standar)
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="w-2.5 h-2.5 rounded-sm bg-amber-500/40 border border-amber-500 inline-block" />
+                Anomali HM (HM &le; sblm)
+              </span>
+            </div>
+          )}
+        </div>
+
+        <div className="overflow-x-auto max-h-[68vh] overflow-y-auto scrollbar-thin">
+          <table className="w-full border-collapse text-left">
+            <thead className="sticky top-0 z-30 bg-stone-950 text-[10px] font-mono uppercase text-stone-300 border-b border-stone-800">
+              <tr>
+                <th className="sticky left-0 z-40 bg-stone-950 px-2.5 py-2.5 border-r border-stone-800 text-center w-[42px] min-w-[42px]">
+                  No
+                </th>
+                <th className="sticky left-[42px] z-40 bg-stone-950 px-3 py-2.5 border-r border-stone-800 w-[108px] min-w-[108px]">
+                  No Unit
+                </th>
+                <th className="sticky left-[150px] z-40 bg-stone-950 px-3 py-2.5 border-r border-stone-700 w-[132px] min-w-[132px] shadow-[2px_0_6px_rgba(0,0,0,0.35)]">
+                  Jenis Unit
+                </th>
+
+                {matrix.dateColumns.map((tgl) => (
+                  <th
+                    key={tgl}
+                    className="px-2 py-2 border-r border-stone-800/80 text-center min-w-[88px] whitespace-nowrap"
+                    title={tgl}
+                  >
+                    <div>{formatShortDateHeader(tgl)}</div>
+                    <div className="text-[9px] font-normal text-stone-500">
+                      Qty / HM
+                    </div>
+                  </th>
+                ))}
+
+                {/* Kolom Evaluasi Akhir */}
+                <th className="px-3 py-2.5 border-l border-stone-700 bg-stone-950 text-right min-w-[92px] whitespace-nowrap">
+                  Total Qty
+                  <div className="text-[9px] font-normal text-stone-500">({unitSatuan})</div>
+                </th>
+
+                {category === 'FUEL' ? (
+                  <>
+                    <th className="px-3 py-2.5 border-l border-stone-800 bg-stone-950 text-right min-w-[140px] whitespace-nowrap">
+                      Interval HM Terakhir
+                      <div className="text-[9px] font-normal text-stone-500">
+                        Seblm → Akhir (ΔHM)
+                      </div>
+                    </th>
+                    <th className="px-3 py-2.5 border-l border-stone-800 bg-stone-950 text-right min-w-[82px] whitespace-nowrap">
+                      Qty Akhir
+                      <div className="text-[9px] font-normal text-stone-500">(Ltr)</div>
+                    </th>
+                    <th className="px-3 py-2.5 border-l border-stone-800 bg-stone-950 text-right min-w-[96px] whitespace-nowrap text-amber-300">
+                      Aktual
+                      <div className="text-[9px] font-normal text-stone-400">(Ltr / HM)</div>
+                    </th>
+                    <th className="px-3 py-2.5 border-l border-stone-800 bg-stone-950 text-right min-w-[96px] whitespace-nowrap text-blue-300">
+                      Standar
+                      <div className="text-[9px] font-normal text-stone-400">(Maks Ltr/HM)</div>
+                    </th>
+                    <th className="px-3 py-2.5 border-l border-stone-800 bg-stone-950 text-center min-w-[138px] whitespace-nowrap">
+                      Status
+                    </th>
+                  </>
+                ) : (
+                  <>
+                    <th className="px-3 py-2.5 border-l border-stone-800 bg-stone-950 text-center min-w-[74px] whitespace-nowrap">
+                      Jml Isi
+                    </th>
+                    <th className="px-3 py-2.5 border-l border-stone-800 bg-stone-950 text-right min-w-[125px] whitespace-nowrap">
+                      HM Awal → Akhir
+                    </th>
+                    <th className="px-3 py-2.5 border-l border-stone-800 bg-stone-950 text-left min-w-[160px]">
+                      Varian Terpakai
+                    </th>
+                  </>
+                )}
+              </tr>
+            </thead>
+
+            <tbody className="divide-y divide-stone-800/80 text-xs">
+              {matrix.rows.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={matrix.dateColumns.length + (category === 'FUEL' ? 9 : 7)}
+                    className="py-12 text-center text-stone-400 font-mono"
+                  >
+                    <div className="space-y-2">
+                      <p>Tidak ada unit atau data transaksi yang sesuai filter aktif.</p>
+                      <button
+                        type="button"
+                        onClick={handleResetFilters}
+                        className="px-3 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-amber-400 text-xs font-bold"
+                      >
+                        Reset Filter ke Bulan Berjalan
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ) : (
+                matrix.rows.map((row, idx) => (
+                  <tr
+                    key={row.unitKey}
+                    onClick={() => setInspectedRow(row)}
+                    className="group hover:bg-stone-800/50 transition-colors cursor-pointer"
+                  >
+                    <td className="sticky left-0 z-20 bg-stone-900 group-hover:bg-stone-800 px-2.5 py-2 border-r border-stone-800 text-center font-mono tabular-nums text-stone-500">
+                      {idx + 1}
+                    </td>
+                    <td className="sticky left-[42px] z-20 bg-stone-900 group-hover:bg-stone-800 px-3 py-2 border-r border-stone-800 font-mono font-black text-amber-300 whitespace-nowrap">
+                      <div>{row.noUnit}</div>
+                      <div className="text-[9px] font-normal text-stone-500 truncate max-w-[96px]">
+                        {row.namaAlat}
+                      </div>
+                    </td>
+                    <td className="sticky left-[150px] z-20 bg-stone-900 group-hover:bg-stone-800 px-3 py-2 border-r border-stone-700 font-mono text-[11px] text-stone-300 whitespace-nowrap shadow-[2px_0_6px_rgba(0,0,0,0.3)]">
+                      {row.jenisUnit}
+                    </td>
+
+                    {/* Sel per Tanggal */}
+                    {matrix.dateColumns.map((tgl) => {
+                      const cell = row.dailyCells[tgl];
+                      if (!cell) {
+                        return (
+                          <td
+                            key={tgl}
+                            className="px-2 py-2 border-r border-stone-800/60 text-center font-mono text-stone-700"
+                          >
+                            -
+                          </td>
+                        );
+                      }
+
+                      const cellBg = cell.hasHmAnomaly
+                        ? 'bg-amber-500/15 border-amber-500/40'
+                        : cell.hasOverStandard
+                        ? 'bg-rose-500/15 border-rose-500/40'
+                        : 'bg-stone-950/30';
+
+                      const tooltipLines = [
+                        `Unit: ${row.noUnit} (${tgl})`,
+                        `Qty: ${cell.totalQty.toLocaleString('id-ID')} ${unitSatuan} (${cell.fillCount}x isi)`,
+                        `HM: ${cell.latestHm !== null ? cell.latestHm.toLocaleString('id-ID') : 'Belum ada HM'}`,
+                        `Sumber: ${cell.sources.join(', ') || '-'}`,
+                        ...cell.intervals.map((iv) =>
+                          iv.isHmAnomaly
+                            ? `Anomali HM: ${iv.prevHm} -> ${iv.currHm} (Δ ${iv.deltaHm})`
+                            : `Interval: ${iv.prevHm} -> ${iv.currHm} (Δ ${iv.deltaHm} HM) | ${iv.qty} L / ${iv.deltaHm} = ${iv.ratio?.toFixed(2)} L/HM`
+                        ),
+                      ].join('\n');
+
+                      return (
+                        <td
+                          key={tgl}
+                          title={tooltipLines}
+                          className={`px-2 py-1.5 border-r border-stone-800/70 text-center font-mono tabular-nums align-middle ${cellBg}`}
+                        >
+                          <div className="text-[11px] font-bold text-stone-100 leading-tight">
+                            {cell.totalQty.toLocaleString('id-ID')}{' '}
+                            <span className="text-[9px] font-normal text-stone-400">
+                              {unitSatuan === 'Ltr' ? 'L' : 'Kg'}
+                            </span>
+                          </div>
+                          <div className="text-[10px] text-stone-400 leading-tight mt-0.5">
+                            {cell.latestHm !== null
+                              ? `HM ${cell.latestHm.toLocaleString('id-ID')}`
+                              : 'HM -'}
+                          </div>
+                          {category === 'FUEL' && cell.hasHmAnomaly && (
+                            <div className="text-[9px] font-black text-amber-400 leading-tight mt-0.5">
+                              HM!
+                            </div>
+                          )}
+                          {category === 'FUEL' && !cell.hasHmAnomaly && cell.maxRatioOnDay !== null && (
+                            <div
+                              className={`text-[9px] font-bold leading-tight mt-0.5 ${
+                                cell.hasOverStandard ? 'text-rose-400' : 'text-emerald-400/90'
+                              }`}
+                            >
+                              {cell.maxRatioOnDay.toFixed(1)}/HM
+                            </div>
+                          )}
+                        </td>
+                      );
+                    })}
+
+                    {/* Total Qty Periode */}
+                    <td className="px-3 py-2 border-l border-stone-700 text-right font-mono tabular-nums font-black text-stone-100 whitespace-nowrap bg-stone-950/40">
+                      {row.totalQtyPeriod > 0 ? row.totalQtyPeriod.toLocaleString('id-ID') : '-'}
+                    </td>
+
+                    {category === 'FUEL' ? (
+                      <>
+                        <td className="px-3 py-2 border-l border-stone-800 text-right font-mono tabular-nums whitespace-nowrap bg-stone-950/30">
+                          {row.lastPrevHm !== null && row.lastHm !== null ? (
+                            <div>
+                              <div className="text-[11px] text-stone-200">
+                                {row.lastPrevHm.toLocaleString('id-ID')} →{' '}
+                                <strong>{row.lastHm.toLocaleString('id-ID')}</strong>
+                              </div>
+                              <div
+                                className={`text-[10px] font-bold ${
+                                  (row.lastDeltaHm ?? 0) <= 0 ? 'text-amber-400' : 'text-emerald-400'
+                                }`}
+                              >
+                                Δ {row.lastDeltaHm?.toLocaleString('id-ID')} HM
+                              </div>
+                            </div>
+                          ) : row.lastHm !== null ? (
+                            <span className="text-[10px] text-stone-400">
+                              1x HM: {row.lastHm.toLocaleString('id-ID')}
+                            </span>
+                          ) : (
+                            <span className="text-stone-600">-</span>
+                          )}
+                        </td>
+
+                        <td className="px-3 py-2 border-l border-stone-800 text-right font-mono tabular-nums text-stone-200 whitespace-nowrap bg-stone-950/30">
+                          {row.lastFillQty !== null ? row.lastFillQty.toLocaleString('id-ID') : '-'}
+                        </td>
+
+                        <td
+                          className={`px-3 py-2 border-l border-stone-800 text-right font-mono tabular-nums font-black whitespace-nowrap bg-stone-950/40 ${
+                            row.status === 'BOROS'
+                              ? 'text-rose-400'
+                              : row.status === 'WAJAR'
+                              ? 'text-emerald-400'
+                              : row.status === 'ANOMALY_HM'
+                              ? 'text-amber-400'
+                              : 'text-stone-500'
+                          }`}
+                        >
+                          {row.actualConsumption !== null ? row.actualConsumption.toFixed(2) : '-'}
+                        </td>
+
+                        <td className="px-3 py-2 border-l border-stone-800 text-right font-mono tabular-nums text-blue-300 font-bold whitespace-nowrap bg-stone-950/40">
+                          {row.standardLimit !== null ? row.standardLimit.toFixed(2) : '-'}
+                        </td>
+
+                        <td className="px-3 py-2 border-l border-stone-800 text-center whitespace-nowrap bg-stone-950/40">
+                          {renderStatusBadge(row)}
+                        </td>
+                      </>
+                    ) : (
+                      <>
+                        <td className="px-3 py-2 border-l border-stone-800 text-center font-mono tabular-nums text-stone-300 bg-stone-950/30">
+                          {row.fillCountPeriod}x
+                        </td>
+                        <td className="px-3 py-2 border-l border-stone-800 text-right font-mono tabular-nums text-stone-300 whitespace-nowrap bg-stone-950/30">
+                          {row.firstHmPeriod !== null && row.lastHmPeriod !== null
+                            ? `${row.firstHmPeriod.toLocaleString('id-ID')} → ${row.lastHmPeriod.toLocaleString('id-ID')}`
+                            : '-'}
+                        </td>
+                        <td className="px-3 py-2 border-l border-stone-800 text-left font-mono text-[11px] text-stone-300 bg-stone-950/30">
+                          {row.variantsUsed.length > 0 ? row.variantsUsed.join(', ') : '-'}
+                        </td>
+                      </>
+                    )}
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* ========================================================================= */}
+      {/* 6. MODAL PENGATURAN STANDAR KONSUMSI FUEL (KHUSUS DEVELOPER) */}
+      {/* ========================================================================= */}
+      {showStandardsModal && isDev && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-sm overflow-y-auto overscroll-contain">
+          <div className="bg-stone-900 border border-stone-800 rounded-2xl sm:rounded-3xl w-full max-w-2xl shadow-2xl overflow-hidden max-h-[90dvh] flex flex-col my-auto">
+            <div className="shrink-0 flex items-center justify-between p-4 border-b border-stone-800 bg-stone-950">
+              <div className="flex items-center gap-2 min-w-0">
+                <SlidersHorizontal className="w-4 h-4 text-amber-400 shrink-0" />
+                <h3 className="text-xs sm:text-sm font-black text-stone-100 font-mono uppercase truncate">
+                  Standar Konsumsi Fuel Per Jenis Unit (Developer)
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowStandardsModal(false)}
+                className="p-1.5 rounded-lg text-stone-400 hover:text-white hover:bg-stone-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveStandards} className="flex flex-col flex-1 min-h-0">
+              <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-3 text-xs">
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-[11px] leading-relaxed">
+                  Masukkan batas maksimal wajar konsumsi solar (<strong>Liter per HM</strong>) untuk
+                  setiap <strong>Jenis Unit</strong>. Nilai ini otomatis berlaku ke seluruh No Unit
+                  sejenis untuk menandai status <strong>Wajar</strong> atau <strong>Boros</strong>.
+                </div>
+
+                {standardsFeedback && (
+                  <div
+                    className={`p-3 rounded-xl border text-xs font-mono ${
+                      standardsFeedback.type === 'success'
+                        ? 'bg-emerald-950/70 border-emerald-700 text-emerald-300'
+                        : 'bg-rose-950/70 border-rose-700 text-rose-300'
+                    }`}
+                  >
+                    {standardsFeedback.text}
+                  </div>
+                )}
+
+                <div className="space-y-2">
+                  {jenisUnitCounts.map(([key, meta]) => {
+                    const draft = draftStandards[key] || {
+                      jenisUnit: meta.label,
+                      value: '',
+                      catatan: '',
+                    };
+                    return (
+                      <div
+                        key={key}
+                        className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center p-3 rounded-xl bg-stone-950/70 border border-stone-800"
+                      >
+                        <div className="sm:col-span-5">
+                          <div className="font-mono font-bold text-stone-100 text-xs">
+                            {draft.jenisUnit}
+                          </div>
+                          <div className="text-[10px] font-mono text-stone-500">
+                            {meta.count} unit terdaftar
+                          </div>
+                        </div>
+
+                        <div className="sm:col-span-3">
+                          <label className="block text-[10px] font-mono text-stone-400 mb-0.5">
+                            Maks (Ltr / HM)
+                          </label>
+                          <input
+                            type="number"
+                            step="0.1"
+                            min="0"
+                            placeholder="Contoh: 25"
+                            value={draft.value}
+                            onChange={(e) =>
+                              setDraftStandards((prev) => ({
+                                ...prev,
+                                [key]: { ...draft, value: e.target.value },
+                              }))
+                            }
+                            className="w-full bg-stone-900 border border-stone-700 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold tabular-nums text-amber-300 focus:outline-none focus:border-amber-500"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-4">
+                          <label className="block text-[10px] font-mono text-stone-400 mb-0.5">
+                            Catatan (Opsional)
+                          </label>
+                          <input
+                            type="text"
+                            placeholder="Mis. Loader quarry"
+                            value={draft.catatan}
+                            onChange={(e) =>
+                              setDraftStandards((prev) => ({
+                                ...prev,
+                                [key]: { ...draft, catatan: e.target.value },
+                              }))
+                            }
+                            className="w-full bg-stone-900 border border-stone-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-stone-200 focus:outline-none focus:border-amber-500"
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="shrink-0 flex items-center justify-end gap-2 px-4 sm:px-5 py-3 border-t border-stone-800 bg-stone-950">
+                <button
+                  type="button"
+                  onClick={() => setShowStandardsModal(false)}
+                  className="px-4 py-2 rounded-xl bg-stone-800 text-stone-300 text-xs font-semibold"
+                >
+                  Batal
+                </button>
+                <button
+                  id="btn-save-fuel-standards"
+                  type="submit"
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-mono font-black text-xs transition shadow"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>Simpan Standar ke Cloud</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* 7. MODAL INSPEKSI RINCIAN INTERVAL UNIT (VIEW-ONLY) */}
+      {/* ========================================================================= */}
+      {inspectedRow && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-sm overflow-y-auto">
+          <div className="bg-stone-900 border border-stone-800 rounded-2xl sm:rounded-3xl w-full max-w-2xl shadow-2xl overflow-hidden max-h-[90dvh] flex flex-col my-auto">
+            <div className="shrink-0 flex items-center justify-between p-4 border-b border-stone-800 bg-stone-950">
+              <div>
+                <div className="text-[10px] font-mono uppercase text-amber-400 font-bold">
+                  Rincian Riwayat Interval Konsumsi (View-Only)
+                </div>
+                <h3 className="text-sm font-black text-stone-100 font-mono">
+                  {inspectedRow.noUnit} • {inspectedRow.jenisUnit} ({inspectedRow.namaAlat})
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectedRow(null)}
+                className="p-1.5 rounded-lg text-stone-400 hover:text-white hover:bg-stone-800"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-4 text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 font-mono">
+                <div className="p-2.5 rounded-xl bg-stone-950 border border-stone-800">
+                  <div className="text-[10px] text-stone-400">Total Qty Periode</div>
+                  <div className="text-sm font-black text-stone-100 tabular-nums">
+                    {inspectedRow.totalQtyPeriod.toLocaleString('id-ID')} {unitSatuan}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-stone-950 border border-stone-800">
+                  <div className="text-[10px] text-stone-400">Aktual Terakhir</div>
+                  <div className="text-sm font-black text-amber-400 tabular-nums">
+                    {inspectedRow.actualConsumption !== null
+                      ? `${inspectedRow.actualConsumption.toFixed(2)} L/HM`
+                      : '-'}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-stone-950 border border-stone-800">
+                  <div className="text-[10px] text-stone-400">Standar Jenis Unit</div>
+                  <div className="text-sm font-black text-blue-300 tabular-nums">
+                    {inspectedRow.standardLimit !== null
+                      ? `${inspectedRow.standardLimit.toFixed(2)} L/HM`
+                      : 'Belum Diatur'}
+                  </div>
+                </div>
+                <div className="p-2.5 rounded-xl bg-stone-950 border border-stone-800 flex flex-col justify-center">
+                  <div className="text-[10px] text-stone-400 mb-1">Status Terakhir</div>
+                  <div>{renderStatusBadge(inspectedRow)}</div>
+                </div>
+              </div>
+
+              {inspectedIntervals.length === 0 ? (
+                <div className="p-6 text-center rounded-xl bg-stone-950 border border-stone-800 text-stone-400 font-mono">
+                  Belum ada pasangan interval HM (minimal 2 catatan HM &gt; 0) untuk periode ini.
+                </div>
+              ) : (
+                <div className="overflow-x-auto rounded-xl border border-stone-800">
+                  <table className="w-full text-left border-collapse font-mono text-[11px]">
+                    <thead className="bg-stone-950 text-stone-400 uppercase text-[10px]">
+                      <tr>
+                        <th className="px-3 py-2 border-b border-stone-800">Tgl / Jam</th>
+                        <th className="px-3 py-2 border-b border-stone-800">Sumber</th>
+                        <th className="px-3 py-2 border-b border-stone-800 text-right">HM Seblm</th>
+                        <th className="px-3 py-2 border-b border-stone-800 text-right">HM Baru</th>
+                        <th className="px-3 py-2 border-b border-stone-800 text-right">ΔHM</th>
+                        <th className="px-3 py-2 border-b border-stone-800 text-right">Qty</th>
+                        <th className="px-3 py-2 border-b border-stone-800 text-right">Ltr/HM</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-stone-800/70">
+                      {inspectedIntervals.map((iv, i) => (
+                        <tr key={i} className="hover:bg-stone-800/40">
+                          <td className="px-3 py-2 text-stone-200 whitespace-nowrap">
+                            {iv.tanggal} {iv.jam}
+                          </td>
+                          <td className="px-3 py-2 text-stone-400 whitespace-nowrap">
+                            {iv.sourceLabel}
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums text-stone-400">
+                            {iv.prevHm.toLocaleString('id-ID')}
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums text-stone-100 font-bold">
+                            {iv.currHm.toLocaleString('id-ID')}
+                          </td>
+                          <td
+                            className={`px-3 py-2 text-right tabular-nums font-bold ${
+                              iv.isHmAnomaly ? 'text-amber-400' : 'text-emerald-400'
+                            }`}
+                          >
+                            {iv.deltaHm.toLocaleString('id-ID')}
+                          </td>
+                          <td className="px-3 py-2 text-right tabular-nums text-stone-200">
+                            {iv.qty.toLocaleString('id-ID')}
+                          </td>
+                          <td
+                            className={`px-3 py-2 text-right tabular-nums font-black ${
+                              iv.isHmAnomaly
+                                ? 'text-amber-400'
+                                : iv.isOverStandard
+                                ? 'text-rose-400'
+                                : 'text-emerald-400'
+                            }`}
+                          >
+                            {iv.isHmAnomaly
+                              ? 'Anomali HM'
+                              : iv.ratio !== null
+                              ? iv.ratio.toFixed(2)
+                              : '-'}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+
+            <div className="shrink-0 flex justify-end px-4 sm:px-5 py-3 border-t border-stone-800 bg-stone-950">
+              <button
+                type="button"
+                onClick={() => setInspectedRow(null)}
+                className="px-4 py-2 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-200 text-xs font-mono font-bold"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ========================================================================= */}
+      {/* 8. MODAL PRINT PREVIEW PDF */}
+      {/* ========================================================================= */}
+      <PdfPreviewModal
+        isOpen={showPdfPreview}
+        onClose={() => {
+          setShowPdfPreview(false);
+          if (previewPdfUrl) URL.revokeObjectURL(previewPdfUrl);
+          setPreviewPdfUrl(null);
+        }}
+        pdfBlobUrl={previewPdfUrl}
+        filename={previewFilename}
+        title={`Pratinjau Report Konsumsi ${category} (${periodeLabel})`}
+        onDownload={previewDownloadFn || undefined}
+      />
+    </div>
+  );
+};

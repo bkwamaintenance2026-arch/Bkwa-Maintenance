@@ -1395,7 +1395,7 @@ export async function downloadAllFirestoreDataToLocal(): Promise<{
     await pullCollection('master_parts', 'bkwa_master_parts_v1', 'master_parts');
     await pullCollection('rpl_packages', 'bkwa_rpl_packages_v1', 'rpl_packages');
 
-    // 11. Settings: Kalender Tanggal Merah (Modul 2) & Counter Breakdown (Modul 3)
+    // 11. Settings: Kalender Tanggal Merah (Modul 2), Standar Konsumsi Fuel (Modul 4) & Counter Breakdown (Modul 3)
     try {
       const holidaySnap = await getDoc(doc(db, 'settings', 'national_holidays_config'));
       if (holidaySnap.exists()) {
@@ -1404,6 +1404,16 @@ export async function downloadAllFirestoreDataToLocal(): Promise<{
       }
     } catch (e) {
       console.warn('Gagal menarik settings/national_holidays_config:', e);
+    }
+
+    try {
+      const fuelStdSnap = await getDoc(doc(db, 'settings', 'fuel_consumption_standards'));
+      if (fuelStdSnap.exists()) {
+        const data = fuelStdSnap.data();
+        safeWriteLocalStorage('bkwa_fuel_consumption_standards_v1', JSON.stringify(data));
+      }
+    } catch (e) {
+      console.warn('Gagal menarik settings/fuel_consumption_standards:', e);
     }
 
     await syncBreakdownCounterFromCloud();
@@ -1760,6 +1770,25 @@ export function setupRealtimeFirestoreListeners(onUpdateCallback?: (collection: 
       unsubscribes.push(counterUnsub);
     } catch (e) {
       console.warn('Gagal subscribe settings/breakdown_counter:', e);
+    }
+
+    try {
+      const fuelStdUnsub = onSnapshot(
+        doc(db, 'settings', 'fuel_consumption_standards'),
+        (docSnap) => {
+          if (docSnap.exists()) {
+            safeWriteLocalStorage('bkwa_fuel_consumption_standards_v1', JSON.stringify(docSnap.data()));
+            if (onUpdateCallback) onUpdateCallback('settings');
+            window.dispatchEvent(new CustomEvent('bkwa-firestore-synced', { detail: { collection: 'settings' } }));
+          }
+        },
+        (err) => {
+          console.warn('Firestore listener notice pada [settings/fuel_consumption_standards]:', err);
+        }
+      );
+      unsubscribes.push(fuelStdUnsub);
+    } catch (e) {
+      console.warn('Gagal subscribe settings/fuel_consumption_standards:', e);
     }
   };
 

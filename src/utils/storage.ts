@@ -60,7 +60,9 @@ import {
   RplPackage,
   RplPackageItem,
   HolidayCalendarConfig,
-  HolidayDateItem
+  HolidayDateItem,
+  FuelConsumptionStandardEntry,
+  FuelConsumptionStandardsMap
 } from '../types';
 import {
   INITIAL_ADMIN_USER,
@@ -103,6 +105,7 @@ const STORAGE_KEYS = {
   GREASE_DISTRIBUTIONS: 'bkwa_inventory_grease_dist_v1',
   OUT_FIELD_FUEL: 'bkwa_inventory_out_field_fuel_v1',
   STANDARD_SOLAR_PRICE: 'bkwa_standard_solar_price_v1',
+  FUEL_CONSUMPTION_STANDARDS: 'bkwa_fuel_consumption_standards_v1',
   PERIOD_BALANCE: 'bkwa_inventory_period_balance_v2',
   KAPASITAS_TANGKI_UTAMA: 'bkwa_kapasitas_tangki_utama_v1', // storage key kapasitas tangki timbun solar utama
   KAPASITAS_FUEL_TRUCK: 'bkwa_kapasitas_fuel_truck_v1', // storage key kapasitas armada fuel truck
@@ -7163,6 +7166,110 @@ export function deleteRplPackage(id: string): { success: boolean; message: strin
     message: `Paket RPL [${target.packagePn}] berhasil dihapus!`,
   };
 }
+
+// ==========================================
+// --- MODUL 4 TAB REPORT KONSUMSI FOG: STANDAR KONSUMSI FUEL PER JENIS UNIT ---
+// ==========================================
+
+export function normalizeJenisUnitKey(jenisUnit: string | undefined): string {
+  return (jenisUnit || '').trim().toUpperCase().replace(/\s+/g, ' ');
+}
+
+export function getFuelConsumptionStandards(): FuelConsumptionStandardsMap {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEYS.FUEL_CONSUMPTION_STANDARDS);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    const source = parsed && typeof parsed === 'object' && parsed.standards && typeof parsed.standards === 'object'
+      ? parsed.standards
+      : parsed;
+    if (!source || typeof source !== 'object') return {};
+
+    const clean: FuelConsumptionStandardsMap = {};
+    Object.entries(source).forEach(([key, val]) => {
+      if (!val || typeof val !== 'object') return;
+      const entry = val as Partial<FuelConsumptionStandardEntry>;
+      const maxVal = Number(entry.maxLtrPerHm);
+      const jenisLabel = (entry.jenisUnit || key || '').trim();
+      const normKey = normalizeJenisUnitKey(jenisLabel || key);
+      if (!normKey || isNaN(maxVal) || maxVal <= 0) return;
+      clean[normKey] = {
+        jenisUnit: jenisLabel || normKey,
+        maxLtrPerHm: Number(maxVal.toFixed(2)),
+        catatan: typeof entry.catatan === 'string' ? entry.catatan.trim() : undefined,
+        updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : undefined,
+        updatedBy: typeof entry.updatedBy === 'string' ? entry.updatedBy : undefined,
+      };
+    });
+    return clean;
+  } catch (e) {
+    console.error('Error reading fuel consumption standards:', e);
+    return {};
+  }
+}
+
+export function saveFuelConsumptionStandards(
+  standardsInput: FuelConsumptionStandardsMap,
+  currentUser: UserAccount
+): { success: boolean; message: string; standards: FuelConsumptionStandardsMap } {
+  if (!isDeveloper(currentUser)) {
+    return {
+      success: false,
+      message: 'Akses ditolak: Hanya akun Developer yang diperbolehkan mengubah Standar Konsumsi Fuel.',
+      standards: getFuelConsumptionStandards(),
+    };
+  }
+
+  try {
+    const now = new Date().toISOString();
+    const updater = currentUser.fullName || currentUser.username || 'Developer';
+    const sanitized: FuelConsumptionStandardsMap = {};
+
+    Object.entries(standardsInput || {}).forEach(([rawKey, val]) => {
+      if (!val) return;
+      const maxVal = Number(val.maxLtrPerHm);
+      const jenisLabel = (val.jenisUnit || rawKey || '').trim();
+      const normKey = normalizeJenisUnitKey(jenisLabel || rawKey);
+      if (!normKey || isNaN(maxVal) || maxVal <= 0) return;
+      sanitized[normKey] = {
+        jenisUnit: jenisLabel || normKey,
+        maxLtrPerHm: Number(maxVal.toFixed(2)),
+        catatan: val.catatan ? String(val.catatan).trim() : undefined,
+        updatedAt: val.updatedAt || now,
+        updatedBy: val.updatedBy || updater,
+      };
+    });
+
+    const payload = {
+      standards: sanitized,
+      updatedAt: now,
+      updatedBy: updater,
+    };
+
+    localStorage.setItem(STORAGE_KEYS.FUEL_CONSUMPTION_STANDARDS, JSON.stringify(payload));
+    syncItemToFirestore('settings', 'fuel_consumption_standards', payload);
+    window.dispatchEvent(new CustomEvent('bkwa-fuel-standards-updated'));
+
+    logActivity({
+      aksi: 'UPDATE',
+      keterangan: `Update Standar Konsumsi Fuel per Jenis Unit (${Object.keys(sanitized).length} jenis unit diatur oleh Developer ${updater})`,
+    });
+
+    return {
+      success: true,
+      message: `Standar Konsumsi Fuel berhasil disimpan (${Object.keys(sanitized).length} jenis unit) & disinkronkan ke Cloud!`,
+      standards: sanitized,
+    };
+  } catch (e) {
+    console.error('Error saving fuel consumption standards:', e);
+    return {
+      success: false,
+      message: 'Gagal menyimpan Standar Konsumsi Fuel.',
+      standards: getFuelConsumptionStandards(),
+    };
+  }
+}
+
 
 
 

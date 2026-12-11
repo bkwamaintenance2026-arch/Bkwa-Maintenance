@@ -1484,3 +1484,17 @@ export interface RplPackage {
   updatedAt: string;
 }
 
+// ==========================================
+// MODUL 4: STANDAR KONSUMSI FUEL PER JENIS UNIT
+// ==========================================
+export interface FuelConsumptionStandardEntry {
+  jenisUnit: string;
+  maxLtrPerHm: number; // Batas wajar maksimal pemakaian solar (Liter / HM)
+  catatan?: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export type FuelConsumptionStandardsMap = Record<string, FuelConsumptionStandardEntry>;
+
+

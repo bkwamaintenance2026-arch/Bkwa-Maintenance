@@ -24,6 +24,7 @@ import { OilDistributionSubView } from './OilDistributionSubView';
 import { OutFieldFuelSubView } from './OutFieldFuelSubView';
 import { GreaseSubView } from './GreaseSubView';
 import { OilSummaryReportSubView } from './OilSummaryReportSubView';
+import { FogConsumptionReportSubView } from './FogConsumptionReportSubView';
 import { ExportFuelOilReportModal } from './ExportFuelOilReportModal';
 import { 
   calculateInventoryStockLevels, 
@@ -69,6 +70,7 @@ export type FogSubModuleTab =
   | 'fuel_stock'
   | 'fuel_transfer'
   | 'fuel_dist'
+  | 'fog_consumption_report'
   | 'oil_stock'
   | 'oil_dist'
   | 'oil_summary_report'
@@ -411,6 +413,19 @@ export const InventoryManagementView: React.FC<InventoryManagementViewProps> = (
       activeColor: 'bg-orange-500 text-stone-950 shadow-orange-500/20',
       badge: 'Dispensing Unit',
     },
+    {
+      id: 'fog_consumption_report' as const,
+      category: 'FUEL' as const,
+      label: 'Report Konsumsi FOG',
+      sublabel: 'Matriks Harian Fuel, Oli & Grease',
+      categoryLabel: 'REPORT KONSUMSI',
+      icon: TrendingUp,
+      count: units.length,
+      isPrimary: true,
+      color: 'hover:text-amber-400',
+      activeColor: 'bg-amber-500 text-stone-950 shadow-amber-500/25',
+      badge: 'Konsumsi Unit',
+    },
 
     // KOLOM OIL (Pelumas & Oli)
     {
@@ -483,7 +498,12 @@ export const InventoryManagementView: React.FC<InventoryManagementViewProps> = (
   // Filter Sub-Modul sesuai Kategori / Kolom yang dipilih
   const filteredSubModules = useMemo(() => {
     if (selectedCategory === 'ALL') return allSubModuleTabs;
-    return allSubModuleTabs.filter((t) => t.category === selectedCategory);
+    return allSubModuleTabs.filter(
+      (t) =>
+        t.category === selectedCategory ||
+        (t.id === 'fog_consumption_report' &&
+          (selectedCategory === 'FUEL' || selectedCategory === 'OIL' || selectedCategory === 'GREASE'))
+    );
   }, [allSubModuleTabs, selectedCategory]);
 
   return (
@@ -924,7 +944,7 @@ export const InventoryManagementView: React.FC<InventoryManagementViewProps> = (
                   <span className="leading-tight">{tab.label}</span>
                   {tab.isPrimary && (
                     <span className="text-[9px] font-black uppercase px-1.5 py-0.2 bg-amber-400 text-stone-950 rounded">
-                      SPBU Luar
+                      {tab.badge || 'Utama'}
                     </span>
                   )}
                 </div>
@@ -997,6 +1017,19 @@ export const InventoryManagementView: React.FC<InventoryManagementViewProps> = (
             onOpenExportPDF={canPrintPreview || canExport ? (settings) => handleOpenExportWithSettings('FUEL_TRUCK', settings) : undefined}
             onSave={onSaveFuelDistribution}
             onDelete={onDeleteFuelDistribution}
+          />
+        )}
+
+        {/* 4B. REPORT KONSUMSI FOG (MATRIKS HARIAN FUEL, OLI & GREASE PER UNIT) */}
+        {activeSubModule === 'fog_consumption_report' && (
+          <FogConsumptionReportSubView
+            units={units}
+            fuelDistributions={fuelDistributions}
+            outFieldFuelRecords={outFieldFuelRecords}
+            oilDistributions={oilDistributions}
+            greaseDistributions={greaseDistributions}
+            manpowerList={manpowerList}
+            currentUser={currentUser}
           />
         )}
 

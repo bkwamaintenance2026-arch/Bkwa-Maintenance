@@ -292,11 +292,12 @@
     },
     "SystemSetting": {
       "title": "SystemSetting",
-      "description": "Konfigurasi sistem termasuk daftar tanggal merah dan hari libur nasional/perusahaan",
+      "description": "Konfigurasi sistem termasuk daftar tanggal merah, saldo periode FOG, dan standar konsumsi fuel per jenis unit",
       "type": "object",
       "properties": {
         "customHolidays": { "type": "array", "description": "Daftar tanggal merah manual tambahan" },
         "removedPresetDates": { "type": "array", "description": "Daftar tanggal preset yang dinonaktifkan" },
+        "standards": { "type": "object", "description": "Peta standar batas maksimal konsumsi fuel (Liter/HM) per jenis unit" },
         "updatedAt": { "type": "string", "maxLength": 50 },
         "updatedBy": { "type": "string", "maxLength": 150 }
       }
