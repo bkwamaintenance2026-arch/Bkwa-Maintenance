@@ -38,7 +38,10 @@ import {
   Award,
   FileImage,
   FileDown,
-  Loader2
+  Loader2,
+  ArrowUpDown,
+  ArrowUp,
+  ArrowDown
 } from 'lucide-react';
 import {
   isDeveloper,
@@ -125,6 +128,26 @@ interface LemburSignatories {
 }
 
 const LEMBUR_SIGNATORIES_STORAGE_KEY = 'bkwa_saved_lembur_signatories_v1';
+const OFFICIAL_PRINT_LOGO_PATH = '/assets/aistudio/LOGO_BKWA_4400bb36.png';
+
+type ManpowerTableSortKey =
+  | 'tanggal'
+  | 'jabatan'
+  | 'nama'
+  | 'jamStart'
+  | 'durasi'
+  | 'keterangan'
+  | 'statusApproval';
+
+const SORT_KEY_LABELS: Record<ManpowerTableSortKey, string> = {
+  tanggal: 'Tanggal',
+  jabatan: 'Jabatan',
+  nama: 'Nama Personil',
+  jamStart: 'Jam Mulai',
+  durasi: 'Durasi',
+  keterangan: 'Keterangan',
+  statusApproval: 'Approval Kabag',
+};
 
 interface CatatanHarianManpowerSubViewProps {
   logs: CatatanHarianManpowerRecord[];
@@ -187,6 +210,58 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
   const [selectedKeteranganFilters, setSelectedKeteranganFilters] = useState<string[]>([]); // [] = Semua Status
   const [filterJabatanTable, setFilterJabatanTable] = useState<string>('ALL');
   const [filterApprovalTable, setFilterApprovalTable] = useState<string>('ALL'); // ALL | DISETUJUI | MENUNGGU_APPROVAL
+
+  // Sortir kolom tabel (otomatis ikut diterapkan pada Cetak, PDF, JPG & Excel)
+  const [sortKey, setSortKey] = useState<ManpowerTableSortKey | null>(null);
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
+
+  const handleSortColumn = (key: ManpowerTableSortKey) => {
+    if (sortKey !== key) {
+      setSortKey(key);
+      setSortDirection('asc');
+    } else if (sortDirection === 'asc') {
+      setSortDirection('desc');
+    } else {
+      setSortKey(null);
+      setSortDirection('asc');
+    }
+  };
+
+  // Preload logo resmi monokrom khusus untuk media cetak & PDF
+  const [printLogoAsset, setPrintLogoAsset] = useState<{
+    dataUrl: string | null;
+    aspectRatio: number;
+  }>({ dataUrl: null, aspectRatio: 1.07 });
+
+  useEffect(() => {
+    let cancelled = false;
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    img.onload = () => {
+      if (cancelled) return;
+      try {
+        const w = img.naturalWidth || 1000;
+        const h = img.naturalHeight || 934;
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, w, h);
+          ctx.drawImage(img, 0, 0, w, h);
+          const dataUrl = canvas.toDataURL('image/png');
+          setPrintLogoAsset({ dataUrl, aspectRatio: w / h });
+        }
+      } catch (err) {
+        console.warn('Gagal mengonversi logo print ke DataURL:', err);
+      }
+    };
+    img.src = OFFICIAL_PRINT_LOGO_PATH;
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const toggleTableKeteranganFilter = (statusValue: string) => {
     setSelectedKeteranganFilters((prev) =>
@@ -620,16 +695,62 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
     return counts;
   }, [tableBaseLogs]);
 
-  // Data Tabel Terfilter
+  // Comparator sortir terpusat (dipakai untuk Tabel, CSV, Print Preview, Cetak, PDF, dan JPG)
+  const sortManpowerRecords = useMemo(() => {
+    return (records: CatatanHarianManpowerRecord[]) => {
+      if (!sortKey) return records;
+      const factor = sortDirection === 'asc' ? 1 : -1;
+
+      return [...records].sort((a, b) => {
+        let cmp = 0;
+        switch (sortKey) {
+          case 'tanggal':
+            cmp = (a.tanggal || '').localeCompare(b.tanggal || '');
+            break;
+          case 'jabatan':
+            cmp = (a.jabatan || '').localeCompare(b.jabatan || '', 'id', { sensitivity: 'base' });
+            break;
+          case 'nama':
+            cmp = (a.nama || '').localeCompare(b.nama || '', 'id', { sensitivity: 'base' });
+            break;
+          case 'jamStart':
+            cmp = (a.jamStart || '07:00').localeCompare(b.jamStart || '07:00');
+            break;
+          case 'durasi': {
+            const minA = calculateOvertimeDuration(a.jamStart, a.jamStop, a.istirahat).minutes;
+            const minB = calculateOvertimeDuration(b.jamStart, b.jamStop, b.istirahat).minutes;
+            cmp = minA - minB;
+            break;
+          }
+          case 'keterangan':
+            cmp = (a.keterangan || '').localeCompare(b.keterangan || '', 'id', { sensitivity: 'base' });
+            break;
+          case 'statusApproval': {
+            const appA = a.statusApproval === 'DISETUJUI' ? 1 : 0;
+            const appB = b.statusApproval === 'DISETUJUI' ? 1 : 0;
+            cmp = appA - appB;
+            break;
+          }
+        }
+
+        if (cmp !== 0) return cmp * factor;
+        return (a.nama || '').localeCompare(b.nama || '', 'id', { sensitivity: 'base' });
+      });
+    };
+  }, [sortKey, sortDirection]);
+
+  // Data Tabel Terfilter & Tersortir
   const filteredLogs = useMemo(() => {
-    if (selectedKeteranganFilters.length === 0) {
-      return tableBaseLogs;
-    }
-    const allowed = selectedKeteranganFilters.map((s) => s.toLowerCase());
-    return tableBaseLogs.filter((log) =>
-      allowed.includes((log.keterangan || '').toLowerCase())
-    );
-  }, [tableBaseLogs, selectedKeteranganFilters]);
+    const base =
+      selectedKeteranganFilters.length === 0
+        ? tableBaseLogs
+        : tableBaseLogs.filter((log) =>
+            selectedKeteranganFilters
+              .map((s) => s.toLowerCase())
+              .includes((log.keterangan || '').toLowerCase())
+          );
+    return sortManpowerRecords(base);
+  }, [tableBaseLogs, selectedKeteranganFilters, sortManpowerRecords]);
 
   // Basis data untuk Modal Print Preview (sebelum filter status di modal)
   const printScopeBaseLogs = useMemo(() => {
@@ -686,16 +807,18 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
     return counts;
   }, [printScopeBaseLogs]);
 
-  // Data yang akan dicetak pada Modal Print Preview (sesuai filter Keterangan Status)
+  // Data yang akan dicetak pada Modal Print Preview (sesuai filter Keterangan Status & urutan sort aktif)
   const printItems = useMemo(() => {
-    if (printSelectedKeterangan.length === 0) {
-      return printScopeBaseLogs;
-    }
-    const allowed = printSelectedKeterangan.map((s) => s.toLowerCase());
-    return printScopeBaseLogs.filter((log) =>
-      allowed.includes((log.keterangan || '').toLowerCase())
-    );
-  }, [printScopeBaseLogs, printSelectedKeterangan]);
+    const base =
+      printSelectedKeterangan.length === 0
+        ? printScopeBaseLogs
+        : printScopeBaseLogs.filter((log) =>
+            printSelectedKeterangan
+              .map((s) => s.toLowerCase())
+              .includes((log.keterangan || '').toLowerCase())
+          );
+    return sortManpowerRecords(base);
+  }, [printScopeBaseLogs, printSelectedKeterangan, sortManpowerRecords]);
 
   // Ringkasan dinamis dokumen yang sedang dipreview / dicetak
   const printStats = useMemo(() => {
@@ -808,6 +931,8 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
       defaultAdminName,
       kabagWorkshopName,
       calculateDuration: calculateOvertimeDuration,
+      logoDataUrl: printLogoAsset.dataUrl,
+      logoAspectRatio: printLogoAsset.aspectRatio,
     });
   };
 
@@ -832,7 +957,7 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
     downloadGeneratedPdf(generated);
   };
 
-  // Helper Cetak Langsung melalui Hidden iFrame (100% Anti-Blank & Bebas Konflik CSS Media Print)
+  // Helper Cetak Langsung melalui Hidden iFrame (100% Anti-Blank & Kop Surat Resmi Monokrom Berlogo)
   const handleDirectPrintElement = (containerId: string, docTitle: string) => {
     if (!canPrintPreview) {
       setFeedback({
@@ -862,38 +987,53 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
       return;
     }
 
+    const originHref = window.location.origin;
+
     doc.open();
     doc.write(`
       <!DOCTYPE html>
       <html>
         <head>
+          <base href="${originHref}/" />
           <title>${docTitle}</title>
           <style>
             @page { size: landscape; margin: 8mm; }
             * { box-sizing: border-box; }
             body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; font-size: 10px; color: #111; margin: 0; padding: 10px; background: #fff; }
             table { width: 100%; border-collapse: collapse; margin-top: 6px; }
-            th, td { border: 1px solid #333; padding: 4.5px 6px; text-align: left; vertical-align: middle; }
-            th { background-color: #f3f4f6; font-weight: bold; text-transform: uppercase; font-size: 9.5px; }
+            th, td { border: 1px solid #222; padding: 4.5px 6px; text-align: left; vertical-align: middle; }
+            th { background-color: #f3f4f6; font-weight: bold; text-transform: uppercase; font-size: 9.5px; color: #111; }
             .text-center { text-align: center; }
             .text-right { text-align: right; }
             .font-bold { font-weight: bold; }
             .font-mono { font-family: monospace; }
-            .header { text-align: center; border-bottom: 2px solid #222; padding-bottom: 6px; margin-bottom: 8px; }
-            .header h2 { margin: 0; font-size: 16px; font-weight: 900; letter-spacing: 0.5px; }
-            .header h3 { margin: 3px 0 0 0; font-size: 13px; font-weight: bold; }
-            .header p { margin: 2px 0 0 0; font-size: 9px; color: #555; }
+            .header {
+              display: grid;
+              grid-template-columns: 74px 1fr 74px;
+              align-items: center;
+              gap: 12px;
+              border-bottom: 3px double #111;
+              padding-bottom: 8px;
+              margin-bottom: 8px;
+            }
+            .header-logo-wrap { display: flex; align-items: center; justify-content: flex-start; }
+            .header-logo { height: 54px; width: auto; max-width: 72px; object-fit: contain; display: block; }
+            .header-text { text-align: center; }
+            .header-spacer { width: 74px; }
+            .header h2 { margin: 0; font-size: 16px; font-weight: 900; letter-spacing: 0.6px; color: #111; }
+            .header h3 { margin: 3px 0 0 0; font-size: 12.5px; font-weight: 800; color: #111; }
+            .header p { margin: 3px 0 0 0; font-size: 9px; color: #374151; }
             .summary-box { display: flex; gap: 8px; margin-bottom: 8px; }
-            .summary-item { flex: 1; border: 1px solid #777; padding: 4px 6px; text-align: center; border-radius: 4px; background: #fafafa; }
-            .summary-label { font-size: 8px; color: #555; font-weight: bold; text-transform: uppercase; }
+            .summary-item { flex: 1; border: 1px solid #444; padding: 4px 6px; text-align: center; border-radius: 4px; background: #fafafa; }
+            .summary-label { font-size: 8px; color: #444; font-weight: bold; text-transform: uppercase; display: block; }
             .summary-value { font-size: 11px; font-weight: bold; color: #111; }
-            .signatures { margin-top: 25px; display: flex; justify-content: space-around; text-align: center; page-break-inside: avoid; }
+            .signatures { margin-top: 24px; display: flex; justify-content: space-around; text-align: center; page-break-inside: avoid; }
             .sign-box { width: 220px; }
-            .sign-title { font-size: 9px; color: #444; display: block; }
-            .sign-job { font-size: 9.5px; font-weight: bold; color: #222; display: block; margin-top: 1px; }
+            .sign-title { font-size: 9px; color: #333; display: block; }
+            .sign-job { font-size: 9.5px; font-weight: bold; color: #111; display: block; margin-top: 1px; }
             .sign-space { height: 50px; }
-            .sign-name { border-top: 1px solid #333; padding-top: 3px; font-weight: bold; font-size: 10px; }
-            .sign-col-box { height: 36px; border: 1px dashed #aaa; border-radius: 3px; }
+            .sign-name { border-top: 1px solid #111; padding-top: 3px; font-weight: bold; font-size: 10px; }
+            .sign-col-box { height: 34px; border: 1px dashed #888; border-radius: 3px; display: flex; align-items: center; justify-content: center; }
           </style>
         </head>
         <body>
@@ -903,15 +1043,41 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
     `);
     doc.close();
 
-    iframe.contentWindow?.focus();
-    setTimeout(() => {
+    const triggerPrint = () => {
+      iframe.contentWindow?.focus();
       iframe.contentWindow?.print();
       setTimeout(() => {
         try {
           document.body.removeChild(iframe);
         } catch {}
       }, 2000);
-    }, 250);
+    };
+
+    const imgs = Array.from(doc.querySelectorAll('img'));
+    const pendingImgs = imgs.filter((im) => !im.complete);
+    if (pendingImgs.length === 0) {
+      setTimeout(triggerPrint, 200);
+    } else {
+      let remaining = pendingImgs.length;
+      let printed = false;
+      const done = () => {
+        remaining -= 1;
+        if (remaining <= 0 && !printed) {
+          printed = true;
+          setTimeout(triggerPrint, 100);
+        }
+      };
+      pendingImgs.forEach((im) => {
+        im.onload = done;
+        im.onerror = done;
+      });
+      setTimeout(() => {
+        if (!printed) {
+          printed = true;
+          triggerPrint();
+        }
+      }, 1500);
+    }
   };
 
   // Export CSV
@@ -1688,21 +1854,42 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
             })}
           </div>
 
-          {(selectedKeteranganFilters.length > 0 || hasExtraTableFilters) && (
-            <button
-              type="button"
-              onClick={() => {
-                setSelectedKeteranganFilters([]);
-                setFilterJabatanTable('ALL');
-                setFilterApprovalTable('ALL');
-                setSearchTerm('');
-              }}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold text-stone-300 bg-stone-800 hover:bg-stone-700 border border-stone-700 transition whitespace-nowrap shrink-0"
-            >
-              <RotateCcw className="w-3 h-3" />
-              <span>Reset Filter</span>
-            </button>
-          )}
+          <div className="flex items-center gap-2 flex-wrap">
+            {sortKey && (
+              <button
+                type="button"
+                onClick={() => setSortKey(null)}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 transition whitespace-nowrap shrink-0"
+                title="Klik untuk menghapus urutan sortir tabel"
+              >
+                {sortDirection === 'asc' ? (
+                  <ArrowUp className="w-3 h-3" />
+                ) : (
+                  <ArrowDown className="w-3 h-3" />
+                )}
+                <span>
+                  Urut: {SORT_KEY_LABELS[sortKey]} ({sortDirection === 'asc' ? 'A→Z' : 'Z→A'})
+                </span>
+                <X className="w-3 h-3 ml-0.5" />
+              </button>
+            )}
+
+            {(selectedKeteranganFilters.length > 0 || hasExtraTableFilters) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectedKeteranganFilters([]);
+                  setFilterJabatanTable('ALL');
+                  setFilterApprovalTable('ALL');
+                  setSearchTerm('');
+                }}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-mono font-semibold text-stone-300 bg-stone-800 hover:bg-stone-700 border border-stone-700 transition whitespace-nowrap shrink-0"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>Reset Filter</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Live Table */}
@@ -1711,16 +1898,105 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
             <thead className="bg-stone-950/80 text-stone-400 uppercase font-mono text-[10px] tracking-wider border-b border-stone-800">
               <tr>
                 <th className="py-3 px-3 w-10 text-center">NO</th>
-                <th className="py-3 px-3">TANGGAL</th>
-                <th className="py-3 px-3">JABATAN</th>
-                <th className="py-3 px-3">NAMA PERSONIL</th>
-                <th className="py-3 px-3">JAM MULAI — SELESAI</th>
-                <th className="py-3 px-3 text-center">ISTIRAHAT</th>
-                <th className="py-3 px-3 text-center">DURASI</th>
-                <th className="py-3 px-3">KETERANGAN</th>
-                <th className="py-3 px-3">CATATAN / URAIAN</th>
-                <th className="py-3 px-3">DIBUAT OLEH</th>
-                <th className="py-3 px-3">APPROVAL KABAG</th>
+                {(
+                  [
+                    { key: 'tanggal', label: 'TANGGAL', align: 'left' },
+                    { key: 'jabatan', label: 'JABATAN', align: 'left' },
+                    { key: 'nama', label: 'NAMA PERSONIL', align: 'left' },
+                    { key: 'jamStart', label: 'JAM MULAI — SELESAI', align: 'left' },
+                  ] as const
+                ).map((col) => {
+                  const isActive = sortKey === col.key;
+                  return (
+                    <th key={col.key} className="py-2.5 px-3 whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => handleSortColumn(col.key)}
+                        className={`inline-flex items-center gap-1.5 font-mono uppercase text-[10px] tracking-wider transition cursor-pointer select-none whitespace-nowrap ${
+                          isActive ? 'text-amber-400 font-black' : 'text-stone-400 hover:text-stone-200'
+                        }`}
+                        title={`Urutkan berdasarkan ${col.label}`}
+                      >
+                        <span>{col.label}</span>
+                        {isActive ? (
+                          sortDirection === 'asc' ? (
+                            <ArrowUp className="w-3 h-3 text-amber-400 shrink-0" />
+                          ) : (
+                            <ArrowDown className="w-3 h-3 text-amber-400 shrink-0" />
+                          )
+                        ) : (
+                          <ArrowUpDown className="w-3 h-3 text-stone-600 shrink-0" />
+                        )}
+                      </button>
+                    </th>
+                  );
+                })}
+                <th className="py-3 px-3 text-center whitespace-nowrap">ISTIRAHAT</th>
+                <th className="py-2.5 px-3 text-center whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => handleSortColumn('durasi')}
+                    className={`inline-flex items-center justify-center gap-1.5 font-mono uppercase text-[10px] tracking-wider transition cursor-pointer select-none whitespace-nowrap ${
+                      sortKey === 'durasi' ? 'text-amber-400 font-black' : 'text-stone-400 hover:text-stone-200'
+                    }`}
+                    title="Urutkan berdasarkan DURASI"
+                  >
+                    <span>DURASI</span>
+                    {sortKey === 'durasi' ? (
+                      sortDirection === 'asc' ? (
+                        <ArrowUp className="w-3 h-3 text-amber-400 shrink-0" />
+                      ) : (
+                        <ArrowDown className="w-3 h-3 text-amber-400 shrink-0" />
+                      )
+                    ) : (
+                      <ArrowUpDown className="w-3 h-3 text-stone-600 shrink-0" />
+                    )}
+                  </button>
+                </th>
+                <th className="py-2.5 px-3 whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => handleSortColumn('keterangan')}
+                    className={`inline-flex items-center gap-1.5 font-mono uppercase text-[10px] tracking-wider transition cursor-pointer select-none whitespace-nowrap ${
+                      sortKey === 'keterangan' ? 'text-amber-400 font-black' : 'text-stone-400 hover:text-stone-200'
+                    }`}
+                    title="Urutkan berdasarkan KETERANGAN"
+                  >
+                    <span>KETERANGAN</span>
+                    {sortKey === 'keterangan' ? (
+                      sortDirection === 'asc' ? (
+                        <ArrowUp className="w-3 h-3 text-amber-400 shrink-0" />
+                      ) : (
+                        <ArrowDown className="w-3 h-3 text-amber-400 shrink-0" />
+                      )
+                    ) : (
+                      <ArrowUpDown className="w-3 h-3 text-stone-600 shrink-0" />
+                    )}
+                  </button>
+                </th>
+                <th className="py-3 px-3 whitespace-nowrap">CATATAN / URAIAN</th>
+                <th className="py-3 px-3 whitespace-nowrap">DIBUAT OLEH</th>
+                <th className="py-2.5 px-3 whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => handleSortColumn('statusApproval')}
+                    className={`inline-flex items-center gap-1.5 font-mono uppercase text-[10px] tracking-wider transition cursor-pointer select-none whitespace-nowrap ${
+                      sortKey === 'statusApproval' ? 'text-amber-400 font-black' : 'text-stone-400 hover:text-stone-200'
+                    }`}
+                    title="Urutkan berdasarkan APPROVAL KABAG"
+                  >
+                    <span>APPROVAL KABAG</span>
+                    {sortKey === 'statusApproval' ? (
+                      sortDirection === 'asc' ? (
+                        <ArrowUp className="w-3 h-3 text-amber-400 shrink-0" />
+                      ) : (
+                        <ArrowDown className="w-3 h-3 text-amber-400 shrink-0" />
+                      )
+                    ) : (
+                      <ArrowUpDown className="w-3 h-3 text-stone-600 shrink-0" />
+                    )}
+                  </button>
+                </th>
                 <th className="py-3 px-3 text-center sticky right-0 bg-stone-950/90 shadow-l">
                   AKSI
                 </th>
@@ -2186,40 +2462,51 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
                 id="printable-lembur-area"
                 className="bg-white text-stone-950 p-7 rounded-xl shadow-md border border-stone-300 space-y-4 max-w-4xl mx-auto"
               >
-                {/* Kop Surat PT. BATU KALI WELANG AMPUH (ETIKA09) */}
-                <div className="header text-center border-b-2 border-stone-900 pb-3 space-y-0.5">
-                  <h2 className="text-base sm:text-lg font-black tracking-wider uppercase font-mono text-stone-950">
-                    PT. BATU KALI WELANG AMPUH (ETIKA09)
-                  </h2>
-                  <h3 className="text-sm font-black font-mono text-stone-900 uppercase tracking-wide">
-                    {printStats.documentTitle}
-                  </h3>
-                  <p className="text-[10px] text-stone-600 font-mono">
-                    DIVISI OPERATION &amp; WORKSHOP — QUARRY PURWOSARI, PASURUAN • {printIncludeAllDates ? 'Periode: Semua Tanggal' : `Tanggal: ${formatDisplayDateIndo(selectedDate)} (${selectedDate})`} • Filter Status: {printStats.filterLabel}
-                  </p>
+                {/* Kop Surat Resmi Monokrom PT. BATU KALI WELANG AMPUH (ETIKA09) + Logo BKWA-ET */}
+                <div className="header grid grid-cols-[68px_1fr] sm:grid-cols-[76px_1fr_76px] items-center gap-3 border-b-[3px] border-double border-stone-950 pb-3">
+                  <div className="header-logo-wrap flex items-center justify-start">
+                    <img
+                      src={printLogoAsset.dataUrl || OFFICIAL_PRINT_LOGO_PATH}
+                      alt="Logo Resmi PT Batu Kali Welang Ampuh"
+                      referrerPolicy="no-referrer"
+                      className="header-logo h-14 w-auto max-w-[72px] object-contain select-none"
+                    />
+                  </div>
+                  <div className="header-text text-center space-y-0.5">
+                    <h2 className="text-base sm:text-lg font-black tracking-wider uppercase font-mono text-stone-950">
+                      PT. BATU KALI WELANG AMPUH (ETIKA09)
+                    </h2>
+                    <h3 className="text-sm font-black font-mono text-stone-900 uppercase tracking-wide">
+                      {printStats.documentTitle}
+                    </h3>
+                    <p className="text-[10px] text-stone-700 font-mono">
+                      DIVISI OPERATION &amp; WORKSHOP — QUARRY PURWOSARI, PASURUAN • {printIncludeAllDates ? 'Periode: Semua Tanggal' : `Tanggal: ${formatDisplayDateIndo(selectedDate)} (${selectedDate})`} • Filter Status: {printStats.filterLabel}
+                    </p>
+                  </div>
+                  <div className="header-spacer hidden sm:block" aria-hidden="true" />
                 </div>
 
                 {/* Ringkasan Informasi Dokumen */}
                 <div className="summary-box grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs font-mono">
-                  <div className="summary-item p-2 rounded border border-stone-300 bg-stone-50">
+                  <div className="summary-item p-2 rounded border border-stone-400 bg-stone-50">
                     <span className="summary-label text-[9px] text-stone-600 block">PERIODE / TANGGAL</span>
-                    <span className="summary-value font-bold text-stone-900 tabular-nums">{printStats.periodLabel}</span>
+                    <span className="summary-value font-bold text-stone-950 tabular-nums">{printStats.periodLabel}</span>
                   </div>
-                  <div className="summary-item p-2 rounded border border-stone-300 bg-stone-50">
+                  <div className="summary-item p-2 rounded border border-stone-400 bg-stone-50">
                     <span className="summary-label text-[9px] text-stone-600 block">FILTER STATUS</span>
-                    <span className="summary-value font-bold text-stone-900 truncate block" title={printStats.filterLabel}>
+                    <span className="summary-value font-bold text-stone-950 truncate block" title={printStats.filterLabel}>
                       {printStats.filterLabel}
                     </span>
                   </div>
-                  <div className="summary-item p-2 rounded border border-stone-300 bg-stone-50">
+                  <div className="summary-item p-2 rounded border border-stone-400 bg-stone-50">
                     <span className="summary-label text-[9px] text-stone-600 block">PERSONIL DICETAK</span>
-                    <span className="summary-value font-bold text-stone-900 tabular-nums">{printItems.length} Orang</span>
+                    <span className="summary-value font-bold text-stone-950 tabular-nums">{printItems.length} Orang</span>
                   </div>
-                  <div className="summary-item p-2 rounded border border-orange-300 bg-orange-50">
-                    <span className="summary-label text-[9px] text-orange-800 block">
+                  <div className="summary-item p-2 rounded border border-stone-700 bg-stone-100">
+                    <span className="summary-label text-[9px] text-stone-700 block">
                       {printStats.isOvertimeOnly ? 'TOTAL JAM LEMBUR' : 'TOTAL DURASI'}
                     </span>
-                    <span className="summary-value font-bold text-orange-900 tabular-nums">
+                    <span className="summary-value font-bold text-stone-950 tabular-nums">
                       {printStats.isOvertimeOnly
                         ? `${printStats.totalLemburHoursDecimal} Jam`
                         : `${printStats.totalHoursDecimal} Jam`}

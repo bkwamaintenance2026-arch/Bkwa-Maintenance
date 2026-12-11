@@ -204,6 +204,8 @@ export function generateSuratPerintahLemburPDF({
   defaultAdminName,
   kabagWorkshopName,
   calculateDuration,
+  logoDataUrl,
+  logoAspectRatio = 1.07,
 }: {
   selectedDate: string;
   formattedDate: string;
@@ -226,34 +228,50 @@ export function generateSuratPerintahLemburPDF({
   defaultAdminName: string;
   kabagWorkshopName: string;
   calculateDuration: (start?: string, stop?: string, ist?: string) => { formatted: string };
+  logoDataUrl?: string | null;
+  logoAspectRatio?: number;
 }): GeneratedPDFResult {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
   const nowStr = new Date().toLocaleString('id-ID', { hour12: false });
   const effectivePeriod = periodLabel || selectedDate;
   const effectiveHours = totalHoursDecimal ?? totalLemburHoursDecimal;
 
+  // Kop Surat Resmi Monokrom (serasi dengan logo hitam-putih BKWA-ET)
+  if (logoDataUrl) {
+    try {
+      const logoH = 16.5;
+      const logoW = Math.min(26, Math.max(12, logoH * (logoAspectRatio || 1.07)));
+      doc.addImage(logoDataUrl, 'PNG', 14, 7.5, logoW, logoH, undefined, 'FAST');
+    } catch (err) {
+      console.warn('Gagal menyisipkan logo resmi pada PDF lembur:', err);
+    }
+  }
+
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(15);
-  doc.setTextColor(...PRIMARY_AMBER);
-  doc.text('PT. BATU KALI WELANG AMPUH (ETIKA09)', 148.5, 14, { align: 'center' });
+  doc.setTextColor(17, 24, 39);
+  doc.text('PT. BATU KALI WELANG AMPUH (ETIKA09)', 148.5, 13.5, { align: 'center' });
 
-  doc.setFontSize(11.5);
-  doc.setTextColor(...DARK_SLATE);
-  doc.text(documentTitle, 148.5, 20, { align: 'center' });
+  doc.setFontSize(11);
+  doc.setTextColor(17, 24, 39);
+  doc.text(documentTitle, 148.5, 19.2, { align: 'center' });
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
-  doc.setTextColor(...MUTED_GRAY);
+  doc.setTextColor(71, 85, 105);
   doc.text(
     `DIVISI OPERATION & WORKSHOP — QUARRY PURWOSARI, PASURUAN  •  Tanggal: ${formattedDate} (${effectivePeriod})  •  Filter: ${filterLabel}  •  Dicetak: ${nowStr}`,
     148.5,
-    25,
+    24.2,
     { align: 'center' }
   );
 
-  doc.setDrawColor(30, 41, 59);
-  doc.setLineWidth(0.5);
-  doc.line(14, 27.5, 283, 27.5);
+  // Garis ganda kop surat resmi monokrom
+  doc.setDrawColor(17, 24, 39);
+  doc.setLineWidth(0.75);
+  doc.line(14, 26.8, 283, 26.8);
+  doc.setLineWidth(0.25);
+  doc.line(14, 27.8, 283, 27.8);
 
   const truncatedFilter = filterLabel.length > 26 ? `${filterLabel.slice(0, 23)}...` : filterLabel;
   const cards = [

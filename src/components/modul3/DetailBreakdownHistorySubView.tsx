@@ -140,7 +140,8 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
     }
   }, []);
 
-  // Filter States
+  // Filter States (Default seluruhnya kosong -> daftar wajib kosong sampai minimal satu filter dipilih)
+  const [selectedJenis, setSelectedJenis] = useState<string>('');
   const [selectedUnit, setSelectedUnit] = useState<string>('');
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
@@ -154,6 +155,7 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
 
   // Reset Filters
   const handleResetFilters = () => {
+    setSelectedJenis('');
     setSelectedUnit('');
     setStartDate('');
     setEndDate('');
@@ -230,10 +232,86 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
     });
   };
 
-  // Filtered Breakdowns
+  // Peta Jenis Unit dari Master Asset agar pencarian Jenis akurat
+  const unitJenisByCnMap = useMemo(() => {
+    const map = new Map<string, string>();
+    units.forEach((u) => {
+      const jenisVal = (u.jenis || '').trim();
+      if (!jenisVal) return;
+      if (u.cnNew) map.set(u.cnNew.toLowerCase().trim(), jenisVal);
+      if (u.namaAlat) map.set(u.namaAlat.toLowerCase().trim(), jenisVal);
+    });
+    return map;
+  }, [units]);
+
+  // Daftar opsi Jenis Unit unik
+  const jenisOptions = useMemo(() => {
+    const set = new Set<string>();
+    units.forEach((u) => {
+      if (u.jenis && u.jenis.trim()) set.add(u.jenis.trim());
+    });
+    breakdowns.forEach((b) => {
+      if (b.jenis && b.jenis.trim()) set.add(b.jenis.trim());
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'id'));
+  }, [units, breakdowns]);
+
+  // Opsi No Unit mengikuti Jenis Unit yang dipilih
+  const filteredUnitOptions = useMemo(() => {
+    if (!selectedJenis) return units;
+    const targetJenis = selectedJenis.toLowerCase().trim();
+    return units.filter((u) => (u.jenis || '').toLowerCase().trim() === targetJenis);
+  }, [units, selectedJenis]);
+
+  const handleJenisChange = (newJenis: string) => {
+    setSelectedJenis(newJenis);
+    if (newJenis && selectedUnit) {
+      const targetJenis = newJenis.toLowerCase().trim();
+      const stillValid = units.some((u) => {
+        const matchUnit =
+          (u.cnNew || '').toLowerCase().trim() === selectedUnit.toLowerCase().trim() ||
+          (u.namaAlat || '').toLowerCase().trim() === selectedUnit.toLowerCase().trim();
+        return matchUnit && (u.jenis || '').toLowerCase().trim() === targetJenis;
+      });
+      if (!stillValid) {
+        setSelectedUnit('');
+      }
+    }
+  };
+
+  // Mode Filter-First: Wajib memilih minimal satu filter sebelum memuat daftar riwayat
+  const hasActiveFilter = useMemo(() => {
+    return Boolean(
+      selectedJenis ||
+        selectedUnit ||
+        startDate ||
+        endDate ||
+        componentFilter ||
+        searchKeyword.trim() ||
+        statusFilter !== 'ALL'
+    );
+  }, [selectedJenis, selectedUnit, startDate, endDate, componentFilter, searchKeyword, statusFilter]);
+
+  // Filtered Breakdowns (Kosong secara default sampai minimal satu filter dipilih)
   const filteredBreakdowns = useMemo(() => {
+    if (!hasActiveFilter) {
+      return [];
+    }
+
     return breakdowns.filter((b) => {
-      // 1. Filter Unit
+      // 1. Filter Jenis Unit
+      if (selectedJenis) {
+        const recordJenis =
+          (b.jenis || '').trim() ||
+          unitJenisByCnMap.get((b.noUnit || '').toLowerCase().trim()) ||
+          unitJenisByCnMap.get((b.namaAlat || '').toLowerCase().trim()) ||
+          '';
+        if (recordJenis.toLowerCase().trim() !== selectedJenis.toLowerCase().trim()) {
+          return false;
+        }
+      }
+
+      // 2. Filter Unit
       if (selectedUnit) {
         const matchUnit =
           b.noUnit.toLowerCase().trim() === selectedUnit.toLowerCase().trim() ||
@@ -241,33 +319,35 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
         if (!matchUnit) return false;
       }
 
-      // 2. Filter Status
+      // 3. Filter Status
       if (statusFilter !== 'ALL') {
         const currentStatus = (b.statusUnit || 'BREAKDOWN').toUpperCase().trim();
         if (currentStatus !== statusFilter) return false;
       }
 
-      // 3. Filter Komponen
+      // 4. Filter Komponen
       if (componentFilter) {
         if ((b.component || '').toLowerCase() !== componentFilter.toLowerCase()) return false;
       }
 
-      // 4. Filter Rentang Tanggal
+      // 5. Filter Rentang Tanggal
       const bDate = b.tanggal || b.startJob || '';
-      if (startDate && bDate && bDate < startDate) return false;
-      if (endDate && bDate && bDate > endDate) return false;
+      if ((startDate || endDate) && !bDate) return false;
+      if (startDate && bDate < startDate) return false;
+      if (endDate && bDate > endDate) return false;
 
-      // 5. Filter Search Keyword
+      // 6. Filter Search Keyword
       if (searchKeyword.trim()) {
         const kw = searchKeyword.toLowerCase().trim();
         const mo = (b.noMaintenanceOrder || b.noNotifikasi || '').toLowerCase();
         const unit = (b.noUnit || '').toLowerCase();
         const alat = (b.namaAlat || b.noLama || '').toLowerCase();
+        const jenis = (b.jenis || '').toLowerCase();
         const problem = (b.detailProblem || '').toLowerCase();
         const kerusakan = (b.detailKerusakan || '').toLowerCase();
         const comp = (b.component || '').toLowerCase();
         const pic = `${b.pelapor || ''} ${b.pic1 || ''} ${b.pic2 || ''} ${b.pic3 || ''}`.toLowerCase();
-        
+
         // Cek juga di nama part / part number
         const parts = extractAllPartsFromRecord(b);
         const matchParts = parts.some(
@@ -280,6 +360,7 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
           mo.includes(kw) ||
           unit.includes(kw) ||
           alat.includes(kw) ||
+          jenis.includes(kw) ||
           problem.includes(kw) ||
           kerusakan.includes(kw) ||
           comp.includes(kw) ||
@@ -290,7 +371,18 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
 
       return true;
     });
-  }, [breakdowns, selectedUnit, statusFilter, componentFilter, startDate, endDate, searchKeyword]);
+  }, [
+    hasActiveFilter,
+    breakdowns,
+    selectedJenis,
+    unitJenisByCnMap,
+    selectedUnit,
+    statusFilter,
+    componentFilter,
+    startDate,
+    endDate,
+    searchKeyword,
+  ]);
 
   // Statistik Agregasi untuk Data yang Terfilter
   const stats = useMemo(() => {
@@ -907,28 +999,9 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
           </button>
         </div>
 
-        {/* Filter Inputs Grid */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
-          {/* 1. Filter No Unit */}
-          <div>
-            <label className="block text-[11px] font-mono text-stone-400 mb-1">
-              Pilih Unit (CN New / Nama Alat):
-            </label>
-            <select
-              value={selectedUnit}
-              onChange={(e) => setSelectedUnit(e.target.value)}
-              className="w-full bg-stone-950 border border-stone-700 rounded-xl px-3 py-2 text-xs text-amber-400 font-mono font-bold focus:ring-1 focus:ring-amber-500 focus:outline-none"
-            >
-              <option value="">-- Semua Unit Alat Berat --</option>
-              {units.map((u, uIdx) => (
-                <option key={`${u.id}_${uIdx}`} value={u.cnNew || u.namaAlat}>
-                  {u.cnNew} {u.namaAlat ? `- ${u.namaAlat}` : ''} ({u.jenis || '-'})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* 2. Filter Rentang Tanggal Mulai */}
+        {/* Filter Inputs Grid: Rentang Tanggal, Jenis Unit, No Unit, Status */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+          {/* 1. Filter Rentang Tanggal Mulai */}
           <div>
             <label className="block text-[11px] font-mono text-stone-400 mb-1">
               Dari Tanggal:
@@ -943,7 +1016,7 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
             </div>
           </div>
 
-          {/* 3. Filter Rentang Tanggal Selesai */}
+          {/* 2. Filter Rentang Tanggal Selesai */}
           <div>
             <label className="block text-[11px] font-mono text-stone-400 mb-1">
               Sampai Tanggal:
@@ -958,7 +1031,45 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
             </div>
           </div>
 
-          {/* 4. Filter Status Unit */}
+          {/* 3. Filter Jenis Unit */}
+          <div>
+            <label className="block text-[11px] font-mono text-stone-400 mb-1">
+              Jenis Unit:
+            </label>
+            <select
+              value={selectedJenis}
+              onChange={(e) => handleJenisChange(e.target.value)}
+              className="w-full bg-stone-950 border border-stone-700 rounded-xl px-3 py-2 text-xs text-amber-300 font-mono font-bold focus:ring-1 focus:ring-amber-500 focus:outline-none"
+            >
+              <option value="">-- Semua Jenis ({jenisOptions.length}) --</option>
+              {jenisOptions.map((j) => (
+                <option key={j} value={j}>
+                  {j}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* 4. Filter No Unit */}
+          <div>
+            <label className="block text-[11px] font-mono text-stone-400 mb-1">
+              No Unit (CN / Alat):
+            </label>
+            <select
+              value={selectedUnit}
+              onChange={(e) => setSelectedUnit(e.target.value)}
+              className="w-full bg-stone-950 border border-stone-700 rounded-xl px-3 py-2 text-xs text-amber-400 font-mono font-bold focus:ring-1 focus:ring-amber-500 focus:outline-none"
+            >
+              <option value="">-- Semua No Unit ({filteredUnitOptions.length}) --</option>
+              {filteredUnitOptions.map((u, uIdx) => (
+                <option key={`${u.id}_${uIdx}`} value={u.cnNew || u.namaAlat}>
+                  {u.cnNew} {u.namaAlat ? `- ${u.namaAlat}` : ''} ({u.jenis || '-'})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* 5. Filter Status Unit */}
           <div>
             <label className="block text-[11px] font-mono text-stone-400 mb-1">
               Status Unit:
@@ -1023,90 +1134,94 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
               <button
                 type="button"
                 onClick={() => setQuickDate('THIS_MONTH')}
-                className="px-2.5 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-stone-300 text-[11px] font-mono transition"
+                className="px-2.5 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-stone-200 text-[11px] font-mono transition"
               >
                 Bulan Ini
               </button>
               <button
                 type="button"
                 onClick={() => setQuickDate('LAST_3_MONTHS')}
-                className="px-2.5 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-stone-300 text-[11px] font-mono transition"
+                className="px-2.5 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-stone-200 text-[11px] font-mono transition"
               >
                 3 Bulan
               </button>
               <button
                 type="button"
                 onClick={() => setQuickDate('THIS_YEAR')}
-                className="px-2.5 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-stone-300 text-[11px] font-mono transition"
+                className="px-2.5 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-stone-200 text-[11px] font-mono transition"
               >
                 Tahun Ini
               </button>
-              <button
-                type="button"
-                onClick={() => setQuickDate('ALL')}
-                className="px-2.5 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-amber-400 text-[11px] font-mono transition font-bold"
-              >
-                Semua
-              </button>
+              {hasActiveFilter && (
+                <button
+                  type="button"
+                  onClick={handleResetFilters}
+                  className="px-2.5 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 text-amber-400 text-[11px] font-mono transition font-bold"
+                >
+                  Kosongkan
+                </button>
+              )}
             </div>
           </div>
         </div>
       </div>
 
-      {/* STATS KARTU RINGKASAN DATA TERFILTER */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
-        <div className="bg-stone-900/90 border border-stone-800 rounded-2xl p-4 shadow-lg">
-          <div className="flex items-center justify-between text-stone-400 mb-1 text-xs font-mono">
-            <span>TOTAL KEJADIAN</span>
-            <Wrench className="w-4 h-4 text-amber-400" />
+      {/* STATS KARTU RINGKASAN DATA TERFILTER (Hanya dirender setelah filter aktif agar ringan) */}
+      {hasActiveFilter && (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
+          <div className="bg-stone-900/90 border border-stone-800 rounded-2xl p-4 shadow-lg">
+            <div className="flex items-center justify-between text-stone-400 mb-1 text-xs font-mono">
+              <span>TOTAL KEJADIAN</span>
+              <Wrench className="w-4 h-4 text-amber-400" />
+            </div>
+            <div className="text-2xl font-black font-mono tabular-nums text-stone-100">
+              {stats.totalRecords}
+            </div>
+            <p className="text-[10px] text-stone-500 font-mono mt-0.5">
+              Kerusakan Tercatat
+            </p>
           </div>
-          <div className="text-2xl font-black font-mono text-stone-100">
-            {stats.totalRecords}
-          </div>
-          <p className="text-[10px] text-stone-500 font-mono mt-0.5">
-            Kerusakan Tercatat
-          </p>
-        </div>
 
-        <div className="bg-stone-900/90 border border-stone-800 rounded-2xl p-4 shadow-lg">
-          <div className="flex items-center justify-between text-stone-400 mb-1 text-xs font-mono">
-            <span>SELESAI (READY)</span>
-            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+          <div className="bg-stone-900/90 border border-stone-800 rounded-2xl p-4 shadow-lg">
+            <div className="flex items-center justify-between text-stone-400 mb-1 text-xs font-mono">
+              <span>SELESAI (READY)</span>
+              <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+            </div>
+            <div className="text-2xl font-black font-mono tabular-nums text-emerald-400">
+              {stats.readyCount}
+            </div>
+            <p className="text-[10px] text-stone-500 font-mono mt-0.5">
+              Unit Siap Operasi
+            </p>
           </div>
-          <div className="text-2xl font-black font-mono text-emerald-400">
-            {stats.readyCount}
-          </div>
-          <p className="text-[10px] text-stone-500 font-mono mt-0.5">
-            Unit Siap Operasi
-          </p>
-        </div>
 
-        <div className="bg-stone-900/90 border border-stone-800 rounded-2xl p-4 shadow-lg">
-          <div className="flex items-center justify-between text-stone-400 mb-1 text-xs font-mono">
-            <span>SEDANG PROSES</span>
-            <AlertTriangle className="w-4 h-4 text-rose-400" />
+          <div className="bg-stone-900/90 border border-stone-800 rounded-2xl p-4 shadow-lg">
+            <div className="flex items-center justify-between text-stone-400 mb-1 text-xs font-mono">
+              <span>SEDANG PROSES</span>
+              <AlertTriangle className="w-4 h-4 text-rose-400" />
+            </div>
+            <div className="text-2xl font-black font-mono tabular-nums text-rose-400">
+              {stats.activeCount}
+            </div>
+            <p className="text-[10px] text-stone-500 font-mono mt-0.5">
+              Masih Breakdown
+            </p>
           </div>
-          <div className="text-2xl font-black font-mono text-rose-400">
-            {stats.activeCount}
-          </div>
-          <p className="text-[10px] text-stone-500 font-mono mt-0.5">
-            Masih Breakdown
-          </p>
-        </div>
 
-        <div className="bg-stone-900/90 border border-stone-800 rounded-2xl p-4 shadow-lg">
-          <div className="flex items-center justify-between text-stone-400 mb-1 text-xs font-mono">
-            <span>PART PERNAH DIGANTI</span>
-            <Package className="w-4 h-4 text-blue-400" />
+          <div className="bg-stone-900/90 border border-stone-800 rounded-2xl p-4 shadow-lg">
+            <div className="flex items-center justify-between text-stone-400 mb-1 text-xs font-mono">
+              <span>PART PERNAH DIGANTI</span>
+              <Package className="w-4 h-4 text-blue-400" />
+            </div>
+            <div className="text-2xl font-black font-mono tabular-nums text-blue-400">
+              {stats.totalPartsReplaced}
+            </div>
+            <p className="text-[10px] text-stone-500 font-mono mt-0.5">
+              Total Item Part Terpasang
+            </p>
           </div>
-          <div className="text-2xl font-black font-mono text-blue-400">
-            {stats.totalPartsReplaced}
-          </div>
-          <p className="text-[10px] text-stone-500 font-mono mt-0.5">
-            Total Item Part Terpasang
-          </p>
         </div>
-      </div>
+      )}
 
       {/* JIKA MEMILIH UNIT SPESIFIK: TAMPILKAN KARTU HISTORIS UNIT TERPILIH */}
       {selectedUnit && (
@@ -1178,7 +1293,9 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
               <span>Daftar Riwayat Breakdown &amp; Spare Part Terpasang</span>
             </h3>
             <p className="text-xs text-stone-400 mt-0.5">
-              Menampilkan {filteredBreakdowns.length} order perbaikan sesuai kriteria pencarian Anda.
+              {hasActiveFilter
+                ? `Menampilkan ${filteredBreakdowns.length} order perbaikan sesuai kriteria filter yang dipilih.`
+                : 'Daftar disembunyikan sementara agar ringan — pilih Rentang Tanggal, Jenis Unit, atau No Unit untuk menampilkan data.'}
             </p>
           </div>
 
@@ -1211,15 +1328,63 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
           </div>
         </div>
 
-        {filteredBreakdowns.length === 0 ? (
-          <div className="text-center py-12 border border-dashed border-stone-800 rounded-xl bg-stone-950/40">
-            <CheckCircle2 className="w-10 h-10 text-emerald-400 mx-auto mb-2" />
-            <p className="text-sm text-stone-200 font-mono font-bold">
-              Tidak Ada Data Riwayat Kerusakan yang Cocok
-            </p>
-            <p className="text-xs text-stone-400 mt-1 max-w-md mx-auto">
-              Tidak ditemukan data breakdown dengan kriteria filter saat ini. Silakan ubah filter tanggal atau pilih &quot;Semua Unit&quot;.
-            </p>
+        {!hasActiveFilter ? (
+          <div className="text-center py-12 px-4 border border-dashed border-stone-800 rounded-xl bg-stone-950/50 space-y-4">
+            <Filter className="w-10 h-10 text-amber-400 mx-auto" />
+            <div className="space-y-1.5">
+              <p className="text-sm text-stone-100 font-mono font-bold">
+                Pilih Filter Terlebih Dahulu untuk Menampilkan Riwayat Breakdown
+              </p>
+              <p className="text-xs text-stone-400 max-w-lg mx-auto leading-relaxed">
+                Agar halaman terbuka cepat dan ringan, daftar riwayat tidak ditampilkan seluruhnya secara otomatis. Silakan pilih{' '}
+                <strong className="text-stone-200">Rentang Tanggal</strong>,{' '}
+                <strong className="text-amber-300">Jenis Unit</strong>,{' '}
+                <strong className="text-amber-400">No Unit</strong>, atau masukkan kata kunci pencarian di panel filter atas.
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setQuickDate('THIS_MONTH')}
+                className="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-mono font-bold transition shadow whitespace-nowrap"
+              >
+                Tampilkan Bulan Ini
+              </button>
+              <button
+                type="button"
+                onClick={() => setQuickDate('LAST_3_MONTHS')}
+                className="px-3.5 py-2 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-200 border border-stone-700 text-xs font-mono font-bold transition whitespace-nowrap"
+              >
+                Tampilkan 3 Bulan Terakhir
+              </button>
+              <button
+                type="button"
+                onClick={() => setQuickDate('THIS_YEAR')}
+                className="px-3.5 py-2 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-200 border border-stone-700 text-xs font-mono font-bold transition whitespace-nowrap"
+              >
+                Tampilkan Tahun Ini
+              </button>
+            </div>
+          </div>
+        ) : filteredBreakdowns.length === 0 ? (
+          <div className="text-center py-12 border border-dashed border-stone-800 rounded-xl bg-stone-950/40 space-y-3">
+            <CheckCircle2 className="w-10 h-10 text-emerald-400 mx-auto" />
+            <div>
+              <p className="text-sm text-stone-200 font-mono font-bold">
+                Tidak Ada Data Riwayat Kerusakan yang Cocok
+              </p>
+              <p className="text-xs text-stone-400 mt-1 max-w-md mx-auto">
+                Tidak ditemukan data breakdown dengan kriteria filter saat ini. Silakan ubah rentang tanggal, jenis, atau no unit.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleResetFilters}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-amber-400 border border-stone-700 text-xs font-mono font-bold transition"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset Filter</span>
+            </button>
           </div>
         ) : viewMode === 'CARDS' ? (
           /* TAMPILAN KARTU NO MO DENGAN TABEL RINCIAN UPDATE HARIAN */
