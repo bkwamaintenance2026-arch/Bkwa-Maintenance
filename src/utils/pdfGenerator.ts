@@ -5824,7 +5824,7 @@ export const generateFogConsumptionReportPDF = ({
         return [
           String(rIdx + 1),
           r.noUnit,
-          r.jenisUnit,
+          r.modelUnit && r.modelUnit !== '-' ? `${r.jenisUnit}\n(${r.modelUnit})` : r.jenisUnit,
           ...cells,
           chunkQty > 0 ? chunkQty.toLocaleString('id-ID') : '-',
         ];
@@ -5892,7 +5892,7 @@ export const generateFogConsumptionReportPDF = ({
         'No',
         'No Unit',
         'Jenis Unit',
-        'Nama Alat',
+        'Model Unit',
         'Total Qty\n(Ltr)',
         'HM Seblm',
         'HM Terakhir',
@@ -5919,18 +5919,23 @@ export const generateFogConsumptionReportPDF = ({
             ? `${statusText}\n(${r.periodBorosCount}x boros sblm)`
             : statusText;
 
+        const stdLabel =
+          r.standardLimit !== null
+            ? `${r.standardLimit.toFixed(2)}${r.standardSource === 'MODEL' ? ' (M)' : r.standardSource === 'JENIS' ? ' (J)' : ''}`
+            : '-';
+
         return [
           String(idx + 1),
           r.noUnit,
           r.jenisUnit,
-          r.namaAlat,
+          r.modelUnit !== '-' ? r.modelUnit : r.namaAlat,
           r.totalQtyPeriod > 0 ? r.totalQtyPeriod.toLocaleString('id-ID') : '-',
           r.lastPrevHm !== null ? r.lastPrevHm.toLocaleString('id-ID') : '-',
           r.lastHm !== null ? r.lastHm.toLocaleString('id-ID') : '-',
           r.lastDeltaHm !== null ? r.lastDeltaHm.toLocaleString('id-ID') : '-',
           r.lastFillQty !== null ? r.lastFillQty.toLocaleString('id-ID') : '-',
           r.actualConsumption !== null ? r.actualConsumption.toFixed(2) : '-',
-          r.standardLimit !== null ? r.standardLimit.toFixed(2) : '-',
+          stdLabel,
           { content: extraNote, styles: statusStyle },
         ];
       });

@@ -23,6 +23,7 @@ import {
   getFuelConsumptionStandards,
   saveFuelConsumptionStandards,
   normalizeJenisUnitKey,
+  makeFuelStandardStorageKey,
   isDeveloper,
   canUserExportModule,
   canUserPrintPreviewModule,
@@ -90,18 +91,23 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
   const [startDate, setStartDate] = useState<string>(firstDayOfMonthStr);
   const [endDate, setEndDate] = useState<string>(todayStr);
   const [selectedJenis, setSelectedJenis] = useState<string>('ALL');
+  const [selectedModel, setSelectedModel] = useState<string>('ALL');
   const [selectedUnit, setSelectedUnit] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | FuelConsumptionEvalStatus>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [onlyUnitsWithTransactions, setOnlyUnitsWithTransactions] = useState<boolean>(false);
 
-  // Standar Konsumsi Fuel per Jenis Unit
+  // Standar Konsumsi Fuel per Jenis & Model Unit
   const [standards, setStandards] = useState<FuelConsumptionStandardsMap>(() =>
     getFuelConsumptionStandards()
   );
   const [showStandardsModal, setShowStandardsModal] = useState(false);
+  const [standardsModalSearch, setStandardsModalSearch] = useState('');
+  const [newCustomJenis, setNewCustomJenis] = useState('');
+  const [newCustomModel, setNewCustomModel] = useState('');
+  const [newCustomVal, setNewCustomVal] = useState('');
   const [draftStandards, setDraftStandards] = useState<
-    Record<string, { jenisUnit: string; value: string; catatan: string }>
+    Record<string, { jenisUnit: string; modelUnit?: string; value: string; catatan: string }>
   >({});
   const [standardsFeedback, setStandardsFeedback] = useState<{
     type: 'success' | 'error';
@@ -147,6 +153,7 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
       startDate,
       endDate,
       selectedJenis,
+      selectedModel,
       selectedUnit,
       searchQuery,
       onlyUnitsWithTransactions,
@@ -163,33 +170,61 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
     startDate,
     endDate,
     selectedJenis,
+    selectedModel,
     selectedUnit,
     searchQuery,
     onlyUnitsWithTransactions,
     statusFilter,
   ]);
 
-  // Daftar No Unit yang mengikuti Jenis Unit terpilih agar dropdown cepat
-  const availableUnitOptions = useMemo(() => {
-    if (selectedJenis === 'ALL') return matrix.distinctNoUnits;
+  // Daftar Model Unit yang mengikuti Jenis Unit terpilih
+  const availableModelOptions = useMemo(() => {
+    if (selectedJenis === 'ALL') return matrix.distinctModelUnits;
     const normJenis = normalizeJenisUnitKey(selectedJenis);
+    const set = new Set<string>();
+    units.forEach((u) => {
+      if (normalizeJenisUnitKey(u.jenis) === normJenis && (u.modelUnit || '').trim()) {
+        set.add(u.modelUnit.trim());
+      }
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'id'));
+  }, [selectedJenis, matrix.distinctModelUnits, units]);
+
+  useEffect(() => {
+    if (selectedModel !== 'ALL' && !availableModelOptions.includes(selectedModel)) {
+      setSelectedModel('ALL');
+    }
+  }, [selectedJenis, availableModelOptions, selectedModel]);
+
+  // Daftar No Unit yang mengikuti Jenis Unit & Model Unit terpilih agar dropdown cepat
+  const availableUnitOptions = useMemo(() => {
+    const normJenis = normalizeJenisUnitKey(selectedJenis);
+    const normModel = normalizeJenisUnitKey(selectedModel);
+    if (selectedJenis === 'ALL' && selectedModel === 'ALL') return matrix.distinctNoUnits;
+
     const matchingFromAssets = units
-      .filter((u) => normalizeJenisUnitKey(u.jenis) === normJenis)
+      .filter((u) => {
+        if (selectedJenis !== 'ALL' && normalizeJenisUnitKey(u.jenis) !== normJenis) return false;
+        if (selectedModel !== 'ALL' && normalizeJenisUnitKey(u.modelUnit) !== normModel) return false;
+        return true;
+      })
       .map((u) => (u.cnNew || '').trim())
       .filter((cn): cn is string => Boolean(cn));
     const set = new Set<string>(matchingFromAssets);
     matrix.rows.forEach((r) => {
-      if (normalizeJenisUnitKey(r.jenisUnit) === normJenis && r.noUnit) set.add(r.noUnit);
+      if (selectedJenis !== 'ALL' && normalizeJenisUnitKey(r.jenisUnit) !== normJenis) return;
+      if (selectedModel !== 'ALL' && normalizeJenisUnitKey(r.modelUnit) !== normModel) return;
+      if (r.noUnit) set.add(r.noUnit);
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'id', { numeric: true }));
-  }, [selectedJenis, matrix.distinctNoUnits, matrix.rows, units]);
+  }, [selectedJenis, selectedModel, matrix.distinctNoUnits, matrix.rows, units]);
 
-  // Reset selectedUnit jika tidak cocok dengan jenis unit baru
+  // Reset selectedUnit jika tidak cocok dengan jenis/model unit baru
   useEffect(() => {
     if (selectedUnit !== 'ALL' && !availableUnitOptions.includes(selectedUnit)) {
       setSelectedUnit('ALL');
     }
-  }, [selectedJenis, availableUnitOptions, selectedUnit]);
+  }, [selectedJenis, selectedModel, availableUnitOptions, selectedUnit]);
 
   const periodeLabel = useMemo(
     () => formatPeriodeLabel(startDate, endDate),
@@ -232,50 +267,151 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
     setStartDate(firstDayOfMonthStr);
     setEndDate(todayStr);
     setSelectedJenis('ALL');
+    setSelectedModel('ALL');
     setSelectedUnit('ALL');
     setStatusFilter('ALL');
     setSearchQuery('');
     setOnlyUnitsWithTransactions(false);
   };
 
-  // Hitung jumlah unit per Jenis Unit untuk modal standar Developer
-  const jenisUnitCounts = useMemo(() => {
-    const map = new Map<string, { label: string; count: number }>();
+  // Kelompokkan Jenis Unit & Model Unit terdaftar untuk Modal Standar Konsumsi (Developer)
+  const jenisModelGroups = useMemo(() => {
+    interface ModelBucket {
+      key: string;
+      jenisUnit: string;
+      modelUnit: string;
+      count: number;
+      sampleCns: string[];
+    }
+    interface JenisGroup {
+      jenisKey: string;
+      jenisLabel: string;
+      totalUnits: number;
+      models: Map<string, ModelBucket>;
+    }
+
+    const groupsMap = new Map<string, JenisGroup>();
+
+    const ensureJenisGroup = (rawJenis: string): JenisGroup => {
+      const label = (rawJenis || 'Lainnya').trim() || 'Lainnya';
+      const jKey = normalizeJenisUnitKey(label);
+      let grp = groupsMap.get(jKey);
+      if (!grp) {
+        grp = {
+          jenisKey: jKey,
+          jenisLabel: label,
+          totalUnits: 0,
+          models: new Map<string, ModelBucket>(),
+        };
+        groupsMap.set(jKey, grp);
+      }
+      return grp;
+    };
+
     units.forEach((u) => {
-      const label = (u.jenis || 'Lainnya').trim() || 'Lainnya';
-      const key = normalizeJenisUnitKey(label);
-      const cur = map.get(key) || { label, count: 0 };
-      cur.count += 1;
-      map.set(key, cur);
+      const grp = ensureJenisGroup(u.jenis || 'Lainnya');
+      grp.totalUnits += 1;
+      const modelLabel = (u.modelUnit || '').trim();
+      if (modelLabel) {
+        const mKey = makeFuelStandardStorageKey(grp.jenisLabel, modelLabel);
+        const cur = grp.models.get(mKey) || {
+          key: mKey,
+          jenisUnit: grp.jenisLabel,
+          modelUnit: modelLabel,
+          count: 0,
+          sampleCns: [],
+        };
+        cur.count += 1;
+        if (u.cnNew && cur.sampleCns.length < 4) {
+          cur.sampleCns.push(u.cnNew);
+        }
+        grp.models.set(mKey, cur);
+      }
     });
+
     matrix.distinctJenisUnits.forEach((j) => {
-      const key = normalizeJenisUnitKey(j);
-      if (!map.has(key)) {
-        map.set(key, { label: j, count: 0 });
+      ensureJenisGroup(j);
+    });
+
+    // Pastikan standar tersimpan (baik level Model maupun Jenis, termasuk model tambahan dari draft) tetap muncul
+    (Object.entries(standards) as [string, FuelConsumptionStandardEntry][]).forEach(([, entry]) => {
+      const grp = ensureJenisGroup(entry.jenisUnit || 'Lainnya');
+      if (entry.modelUnit) {
+        const mKey = makeFuelStandardStorageKey(grp.jenisLabel, entry.modelUnit);
+        if (!grp.models.has(mKey)) {
+          grp.models.set(mKey, {
+            key: mKey,
+            jenisUnit: grp.jenisLabel,
+            modelUnit: entry.modelUnit,
+            count: 0,
+            sampleCns: [],
+          });
+        }
       }
     });
-    (Object.entries(standards) as [string, FuelConsumptionStandardEntry][]).forEach(([key, entry]) => {
-      if (!map.has(key)) {
-        map.set(key, { label: entry.jenisUnit || key, count: 0 });
-      }
-    });
-    return Array.from(map.entries()).sort((a, b) => a[1].label.localeCompare(b[1].label, 'id'));
+
+    return Array.from(groupsMap.values())
+      .map((g) => ({
+        ...g,
+        modelList: Array.from(g.models.values()).sort((a, b) =>
+          a.modelUnit.localeCompare(b.modelUnit, 'id')
+        ),
+      }))
+      .sort((a, b) => a.jenisLabel.localeCompare(b.jenisLabel, 'id'));
   }, [units, matrix.distinctJenisUnits, standards]);
 
   const handleOpenStandardsModal = () => {
     if (!isDev) return;
-    const nextDraft: Record<string, { jenisUnit: string; value: string; catatan: string }> = {};
-    jenisUnitCounts.forEach(([key, meta]) => {
-      const existing = standards[key];
-      nextDraft[key] = {
-        jenisUnit: existing?.jenisUnit || meta.label,
-        value: existing ? String(existing.maxLtrPerHm) : '',
-        catatan: existing?.catatan || '',
+    const nextDraft: Record<
+      string,
+      { jenisUnit: string; modelUnit?: string; value: string; catatan: string }
+    > = {};
+
+    jenisModelGroups.forEach((grp) => {
+      const existingJenis = standards[grp.jenisKey];
+      nextDraft[grp.jenisKey] = {
+        jenisUnit: existingJenis?.jenisUnit || grp.jenisLabel,
+        value: existingJenis ? String(existingJenis.maxLtrPerHm) : '',
+        catatan: existingJenis?.catatan || '',
       };
+
+      grp.modelList.forEach((m) => {
+        const existingModel = standards[m.key];
+        nextDraft[m.key] = {
+          jenisUnit: existingModel?.jenisUnit || m.jenisUnit,
+          modelUnit: existingModel?.modelUnit || m.modelUnit,
+          value: existingModel ? String(existingModel.maxLtrPerHm) : '',
+          catatan: existingModel?.catatan || '',
+        };
+      });
     });
+
     setDraftStandards(nextDraft);
+    setStandardsModalSearch('');
+    setNewCustomJenis(jenisModelGroups[0]?.jenisLabel || '');
+    setNewCustomModel('');
+    setNewCustomVal('');
     setStandardsFeedback(null);
     setShowStandardsModal(true);
+  };
+
+  const handleAddCustomModelDraft = () => {
+    const jenisClean = newCustomJenis.trim();
+    const modelClean = newCustomModel.trim();
+    if (!jenisClean || !modelClean) return;
+    const key = makeFuelStandardStorageKey(jenisClean, modelClean);
+    const valClean = newCustomVal.trim();
+    setDraftStandards((prev) => ({
+      ...prev,
+      [key]: {
+        jenisUnit: jenisClean,
+        modelUnit: modelClean,
+        value: valClean || prev[key]?.value || '',
+        catatan: prev[key]?.catatan || '',
+      },
+    }));
+    setNewCustomModel('');
+    setNewCustomVal('');
   };
 
   const handleSaveStandards = (e: React.FormEvent) => {
@@ -289,13 +425,14 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
     (
       Object.entries(draftStandards) as [
         string,
-        { jenisUnit: string; value: string; catatan: string },
+        { jenisUnit: string; modelUnit?: string; value: string; catatan: string },
       ][]
     ).forEach(([key, entry]) => {
       const num = Number(String(entry.value).replace(',', '.'));
       if (!Number.isNaN(num) && num > 0) {
         toSave[key] = {
           jenisUnit: entry.jenisUnit,
+          ...(entry.modelUnit ? { modelUnit: entry.modelUnit } : {}),
           maxLtrPerHm: Number(num.toFixed(2)),
           catatan: entry.catatan.trim() || undefined,
           updatedAt: now,
@@ -319,10 +456,19 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
 
   // Print Preview & Download PDF
   const buildPdf = () => {
+    const jenisFilterText =
+      selectedJenis === 'ALL'
+        ? selectedModel === 'ALL'
+          ? 'Semua Jenis Unit'
+          : `Semua Jenis • Model: ${selectedModel}`
+        : selectedModel === 'ALL'
+        ? selectedJenis
+        : `${selectedJenis} (${selectedModel})`;
+
     return generateFogConsumptionReportPDF({
       category,
       periodeLabel,
-      filterJenisLabel: selectedJenis === 'ALL' ? 'Semua Jenis Unit' : selectedJenis,
+      filterJenisLabel: jenisFilterText,
       filterUnitLabel: selectedUnit === 'ALL' ? 'Semua No Unit' : selectedUnit,
       dateColumns: matrix.dateColumns,
       rows: matrix.rows,
@@ -375,6 +521,7 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
             'Qty Isi Terakhir (Ltr)',
             'Aktual Konsumsi (Ltr/HM)',
             'Standar Maks (Ltr/HM)',
+            'Acuan Standar',
             'Status Evaluasi',
             'Kejadian Boros Periode',
             'Kejadian Anomali HM Periode',
@@ -387,7 +534,7 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
             'Varian Terpakai',
           ];
 
-    const headers = ['No', 'No Unit', 'Jenis Unit', 'Nama Alat', ...dateHeaders, ...tailHeaders];
+    const headers = ['No', 'No Unit', 'Jenis Unit', 'Model Unit', 'Nama Alat', ...dateHeaders, ...tailHeaders];
     const lines = [headers.map(esc).join(sep)];
 
     matrix.rows.forEach((r, idx) => {
@@ -415,6 +562,7 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
               r.lastFillQty ?? '',
               r.actualConsumption !== null ? r.actualConsumption.toFixed(2) : '',
               r.standardLimit !== null ? r.standardLimit.toFixed(2) : '',
+              r.standardSource === 'MODEL' ? 'Per Model' : r.standardSource === 'JENIS' ? 'Default Jenis' : '-',
               formatConsumptionStatusLabel(r.status),
               r.periodBorosCount,
               r.periodAnomalyHmCount,
@@ -427,7 +575,7 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
               r.variantsUsed.join('; '),
             ];
 
-      lines.push([idx + 1, r.noUnit, r.jenisUnit, r.namaAlat, ...dayCols, ...tailCols].map(esc).join(sep));
+      lines.push([idx + 1, r.noUnit, r.jenisUnit, r.modelUnit, r.namaAlat, ...dayCols, ...tailCols].map(esc).join(sep));
     });
 
     const csvContent = '\uFEFF' + lines.join('\r\n');
@@ -807,7 +955,7 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
           {/* Tanggal Mulai */}
           <div>
             <label className="block text-[10px] font-mono font-bold uppercase text-stone-400 mb-1">
@@ -853,10 +1001,30 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
               onChange={(e) => setSelectedJenis(e.target.value)}
               className="w-full bg-stone-950 border border-stone-800 rounded-xl px-3 py-2 text-xs font-mono text-stone-200 focus:outline-none focus:border-amber-500 cursor-pointer"
             >
-              <option value="ALL">Semua Jenis Unit ({matrix.distinctJenisUnits.length})</option>
+              <option value="ALL">Semua Jenis ({matrix.distinctJenisUnits.length})</option>
               {matrix.distinctJenisUnits.map((j) => (
                 <option key={j} value={j}>
                   {j}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {/* Filter Model Unit */}
+          <div>
+            <label className="block text-[10px] font-mono font-bold uppercase text-amber-400 mb-1">
+              Model Unit
+            </label>
+            <select
+              id="filter-fog-report-model"
+              value={selectedModel}
+              onChange={(e) => setSelectedModel(e.target.value)}
+              className="w-full bg-stone-950 border border-stone-800 rounded-xl px-3 py-2 text-xs font-mono text-stone-200 focus:outline-none focus:border-amber-500 cursor-pointer"
+            >
+              <option value="ALL">Semua Model ({availableModelOptions.length})</option>
+              {availableModelOptions.map((m) => (
+                <option key={m} value={m}>
+                  {m}
                 </option>
               ))}
             </select>
@@ -893,7 +1061,7 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="No Unit / Nama Alat..."
+                placeholder="CN / Model / Alat..."
                 className="w-full bg-stone-950 border border-stone-800 rounded-xl pl-8 pr-7 py-2 text-xs font-mono text-stone-200 placeholder-stone-600 focus:outline-none focus:border-amber-500"
               />
               <Search className="w-3.5 h-3.5 text-stone-500 absolute left-2.5 top-2.5 pointer-events-none" />
@@ -1004,8 +1172,8 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
                 <th className="sticky left-[42px] z-40 bg-stone-950 px-3 py-2.5 border-r border-stone-800 w-[108px] min-w-[108px]">
                   No Unit
                 </th>
-                <th className="sticky left-[150px] z-40 bg-stone-950 px-3 py-2.5 border-r border-stone-700 w-[132px] min-w-[132px] shadow-[2px_0_6px_rgba(0,0,0,0.35)]">
-                  Jenis Unit
+                <th className="sticky left-[150px] z-40 bg-stone-950 px-3 py-2.5 border-r border-stone-700 w-[150px] min-w-[150px] shadow-[2px_0_6px_rgba(0,0,0,0.35)]">
+                  Jenis / Model Unit
                 </th>
 
                 {matrix.dateColumns.map((tgl) => (
@@ -1102,8 +1270,11 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
                         {row.namaAlat}
                       </div>
                     </td>
-                    <td className="sticky left-[150px] z-20 bg-stone-900 group-hover:bg-stone-800 px-3 py-2 border-r border-stone-700 font-mono text-[11px] text-stone-300 whitespace-nowrap shadow-[2px_0_6px_rgba(0,0,0,0.3)]">
-                      {row.jenisUnit}
+                    <td className="sticky left-[150px] z-20 bg-stone-900 group-hover:bg-stone-800 px-3 py-2 border-r border-stone-700 font-mono whitespace-nowrap shadow-[2px_0_6px_rgba(0,0,0,0.3)]">
+                      <div className="text-[11px] font-semibold text-stone-200">{row.jenisUnit}</div>
+                      <div className="text-[10px] text-amber-300/90">
+                        {row.modelUnit !== '-' ? row.modelUnit : <span className="text-stone-500">Tanpa model</span>}
+                      </div>
                     </td>
 
                     {/* Sel per Tanggal */}
@@ -1223,7 +1394,16 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
                         </td>
 
                         <td className="px-3 py-2 border-l border-stone-800 text-right font-mono tabular-nums text-blue-300 font-bold whitespace-nowrap bg-stone-950/40">
-                          {row.standardLimit !== null ? row.standardLimit.toFixed(2) : '-'}
+                          <div>{row.standardLimit !== null ? row.standardLimit.toFixed(2) : '-'}</div>
+                          {row.standardSource && (
+                            <div
+                              className={`text-[9px] font-normal ${
+                                row.standardSource === 'MODEL' ? 'text-amber-400/90' : 'text-stone-500'
+                              }`}
+                            >
+                              {row.standardSource === 'MODEL' ? 'per Model' : 'def. Jenis'}
+                            </div>
+                          )}
                         </td>
 
                         <td className="px-3 py-2 border-l border-stone-800 text-center whitespace-nowrap bg-stone-950/40">
@@ -1254,16 +1434,16 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
       </div>
 
       {/* ========================================================================= */}
-      {/* 6. MODAL PENGATURAN STANDAR KONSUMSI FUEL (KHUSUS DEVELOPER) */}
+      {/* 6. MODAL PENGATURAN STANDAR KONSUMSI FUEL PER MODEL & JENIS UNIT (DEVELOPER) */}
       {/* ========================================================================= */}
       {showStandardsModal && isDev && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-sm overflow-y-auto overscroll-contain">
-          <div className="bg-stone-900 border border-stone-800 rounded-2xl sm:rounded-3xl w-full max-w-2xl shadow-2xl overflow-hidden max-h-[90dvh] flex flex-col my-auto">
+          <div className="bg-stone-900 border border-stone-800 rounded-2xl sm:rounded-3xl w-full max-w-3xl shadow-2xl overflow-hidden max-h-[92dvh] flex flex-col my-auto">
             <div className="shrink-0 flex items-center justify-between p-4 border-b border-stone-800 bg-stone-950">
               <div className="flex items-center gap-2 min-w-0">
                 <SlidersHorizontal className="w-4 h-4 text-amber-400 shrink-0" />
                 <h3 className="text-xs sm:text-sm font-black text-stone-100 font-mono uppercase truncate">
-                  Standar Konsumsi Fuel Per Jenis Unit (Developer)
+                  Standar Konsumsi Fuel Per Model &amp; Jenis Unit (Developer)
                 </h3>
               </div>
               <button
@@ -1276,11 +1456,12 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
             </div>
 
             <form onSubmit={handleSaveStandards} className="flex flex-col flex-1 min-h-0">
-              <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-3 text-xs">
+              <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-4 text-xs">
                 <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-[11px] leading-relaxed">
-                  Masukkan batas maksimal wajar konsumsi solar (<strong>Liter per HM</strong>) untuk
-                  setiap <strong>Jenis Unit</strong>. Nilai ini otomatis berlaku ke seluruh No Unit
-                  sejenis untuk menandai status <strong>Wajar</strong> atau <strong>Boros</strong>.
+                  Atur batas maksimal wajar konsumsi solar (<strong>Liter per HM</strong>) berdasarkan{' '}
+                  <strong>Model Unit</strong> (mis. PC200-8, 320D, WA380). Sistem otomatis memprioritaskan{' '}
+                  <strong>Standar Model Unit</strong>; jika model tertentu belum diisi atau unit belum memiliki
+                  model, sistem memakai nilai <strong>Default Jenis Unit</strong>.
                 </div>
 
                 {standardsFeedback && (
@@ -1295,67 +1476,320 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
                   </div>
                 )}
 
-                <div className="space-y-2">
-                  {jenisUnitCounts.map(([key, meta]) => {
-                    const draft = draftStandards[key] || {
-                      jenisUnit: meta.label,
-                      value: '',
-                      catatan: '',
-                    };
-                    return (
-                      <div
-                        key={key}
-                        className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center p-3 rounded-xl bg-stone-950/70 border border-stone-800"
-                      >
-                        <div className="sm:col-span-5">
-                          <div className="font-mono font-bold text-stone-100 text-xs">
-                            {draft.jenisUnit}
-                          </div>
-                          <div className="text-[10px] font-mono text-stone-500">
-                            {meta.count} unit terdaftar
-                          </div>
-                        </div>
+                {/* Cari Cepat & Tambah Model Manual */}
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end p-3 rounded-xl bg-stone-950 border border-stone-800">
+                  <div className="md:col-span-4">
+                    <label className="block text-[10px] font-mono text-stone-400 mb-1">
+                      Cari Jenis / Model di Daftar
+                    </label>
+                    <div className="relative">
+                      <input
+                        type="text"
+                        value={standardsModalSearch}
+                        onChange={(e) => setStandardsModalSearch(e.target.value)}
+                        placeholder="Ketik PC200, Excavator..."
+                        className="w-full bg-stone-900 border border-stone-700 rounded-lg pl-7 pr-2.5 py-1.5 text-xs font-mono text-stone-200 focus:outline-none focus:border-amber-500"
+                      />
+                      <Search className="w-3.5 h-3.5 text-stone-500 absolute left-2 top-2 pointer-events-none" />
+                    </div>
+                  </div>
 
-                        <div className="sm:col-span-3">
-                          <label className="block text-[10px] font-mono text-stone-400 mb-0.5">
-                            Maks (Ltr / HM)
-                          </label>
-                          <input
-                            type="number"
-                            step="0.1"
-                            min="0"
-                            placeholder="Contoh: 25"
-                            value={draft.value}
-                            onChange={(e) =>
-                              setDraftStandards((prev) => ({
-                                ...prev,
-                                [key]: { ...draft, value: e.target.value },
-                              }))
-                            }
-                            className="w-full bg-stone-900 border border-stone-700 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold tabular-nums text-amber-300 focus:outline-none focus:border-amber-500"
-                          />
-                        </div>
+                  <div className="md:col-span-3">
+                    <label className="block text-[10px] font-mono text-stone-400 mb-1">
+                      Tambah Model Manual: Jenis
+                    </label>
+                    <input
+                      type="text"
+                      value={newCustomJenis}
+                      onChange={(e) => setNewCustomJenis(e.target.value)}
+                      placeholder="Mis. Excavator"
+                      className="w-full bg-stone-900 border border-stone-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-stone-200 focus:outline-none focus:border-amber-500"
+                    />
+                  </div>
 
-                        <div className="sm:col-span-4">
-                          <label className="block text-[10px] font-mono text-stone-400 mb-0.5">
-                            Catatan (Opsional)
-                          </label>
-                          <input
-                            type="text"
-                            placeholder="Mis. Loader quarry"
-                            value={draft.catatan}
-                            onChange={(e) =>
-                              setDraftStandards((prev) => ({
-                                ...prev,
-                                [key]: { ...draft, catatan: e.target.value },
-                              }))
-                            }
-                            className="w-full bg-stone-900 border border-stone-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-stone-200 focus:outline-none focus:border-amber-500"
-                          />
+                  <div className="md:col-span-3">
+                    <label className="block text-[10px] font-mono text-stone-400 mb-1">
+                      Nama Model Unit
+                    </label>
+                    <input
+                      type="text"
+                      value={newCustomModel}
+                      onChange={(e) => setNewCustomModel(e.target.value)}
+                      placeholder="Mis. PC300-8"
+                      className="w-full bg-stone-900 border border-stone-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-stone-200 focus:outline-none focus:border-amber-500"
+                    />
+                  </div>
+
+                  <div className="md:col-span-2 flex gap-1.5">
+                    <input
+                      type="number"
+                      step="0.1"
+                      min="0"
+                      value={newCustomVal}
+                      onChange={(e) => setNewCustomVal(e.target.value)}
+                      placeholder="L/HM"
+                      className="w-full bg-stone-900 border border-stone-700 rounded-lg px-2 py-1.5 text-xs font-mono text-amber-300 focus:outline-none focus:border-amber-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddCustomModelDraft}
+                      disabled={!newCustomJenis.trim() || !newCustomModel.trim()}
+                      className="px-2.5 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 disabled:opacity-40 text-amber-400 font-mono font-bold text-xs shrink-0"
+                    >
+                      +
+                    </button>
+                  </div>
+                </div>
+
+                {/* Daftar Grouped Jenis Unit -> Model Unit (termasuk model manual yang baru ditambahkan ke draft) */}
+                <div className="space-y-3">
+                  {(() => {
+                    const qMod = standardsModalSearch.trim().toLowerCase();
+                    // Gabungkan model yang baru ditambahkan lewat form manual
+                    const mergedGroups = new Map<
+                      string,
+                      {
+                        jenisKey: string;
+                        jenisLabel: string;
+                        totalUnits: number;
+                        models: Map<
+                          string,
+                          {
+                            key: string;
+                            jenisUnit: string;
+                            modelUnit: string;
+                            count: number;
+                            sampleCns: string[];
+                          }
+                        >;
+                      }
+                    >();
+
+                    jenisModelGroups.forEach((g) => {
+                      const mMap = new Map<
+                        string,
+                        {
+                          key: string;
+                          jenisUnit: string;
+                          modelUnit: string;
+                          count: number;
+                          sampleCns: string[];
+                        }
+                      >();
+                      g.modelList.forEach((m) => mMap.set(m.key, m));
+                      mergedGroups.set(g.jenisKey, {
+                        jenisKey: g.jenisKey,
+                        jenisLabel: g.jenisLabel,
+                        totalUnits: g.totalUnits,
+                        models: mMap,
+                      });
+                    });
+
+                    (
+                      Object.entries(draftStandards) as [
+                        string,
+                        { jenisUnit: string; modelUnit?: string; value: string; catatan: string },
+                      ][]
+                    ).forEach(([k, entry]) => {
+                      const jKey = normalizeJenisUnitKey(entry.jenisUnit);
+                      if (!mergedGroups.has(jKey)) {
+                        mergedGroups.set(jKey, {
+                          jenisKey: jKey,
+                          jenisLabel: entry.jenisUnit,
+                          totalUnits: 0,
+                          models: new Map(),
+                        });
+                      }
+                      const grp = mergedGroups.get(jKey)!;
+                      if (entry.modelUnit && !grp.models.has(k)) {
+                        grp.models.set(k, {
+                          key: k,
+                          jenisUnit: grp.jenisLabel,
+                          modelUnit: entry.modelUnit,
+                          count: 0,
+                          sampleCns: [],
+                        });
+                      }
+                    });
+
+                    const groupArr = Array.from(mergedGroups.values())
+                      .map((g) => ({
+                        ...g,
+                        modelList: Array.from(g.models.values()).sort((a, b) =>
+                          a.modelUnit.localeCompare(b.modelUnit, 'id')
+                        ),
+                      }))
+                      .filter((g) => {
+                        if (!qMod) return true;
+                        if (g.jenisLabel.toLowerCase().includes(qMod)) return true;
+                        return g.modelList.some((m) => m.modelUnit.toLowerCase().includes(qMod));
+                      })
+                      .sort((a, b) => a.jenisLabel.localeCompare(b.jenisLabel, 'id'));
+
+                    if (groupArr.length === 0) {
+                      return (
+                        <div className="p-6 text-center rounded-xl bg-stone-950 border border-stone-800 text-stone-400 font-mono">
+                          Tidak ada Jenis atau Model Unit yang cocok dengan pencarian.
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    }
+
+                    return groupArr.map((grp) => {
+                      const jenisDraft = draftStandards[grp.jenisKey] || {
+                        jenisUnit: grp.jenisLabel,
+                        value: '',
+                        catatan: '',
+                      };
+
+                      return (
+                        <div
+                          key={grp.jenisKey}
+                          className="rounded-2xl bg-stone-950/75 border border-stone-800 overflow-hidden"
+                        >
+                          {/* Header Jenis Unit + Default Fallback */}
+                          <div className="p-3 bg-stone-950 border-b border-stone-800 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
+                            <div className="sm:col-span-5">
+                              <div className="font-mono font-black text-amber-400 text-xs uppercase">
+                                {grp.jenisLabel}
+                              </div>
+                              <div className="text-[10px] font-mono text-stone-500">
+                                {grp.totalUnits} unit • {grp.modelList.length} model • Default Jenis (Fallback)
+                              </div>
+                            </div>
+
+                            <div className="sm:col-span-3">
+                              <label className="block text-[9px] font-mono text-stone-400 mb-0.5">
+                                Default Jenis (Ltr/HM)
+                              </label>
+                              <input
+                                type="number"
+                                step="0.1"
+                                min="0"
+                                placeholder="Opsional"
+                                value={jenisDraft.value}
+                                onChange={(e) =>
+                                  setDraftStandards((prev) => ({
+                                    ...prev,
+                                    [grp.jenisKey]: {
+                                      ...jenisDraft,
+                                      jenisUnit: grp.jenisLabel,
+                                      value: e.target.value,
+                                    },
+                                  }))
+                                }
+                                className="w-full bg-stone-900 border border-stone-700 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold tabular-nums text-stone-200 focus:outline-none focus:border-amber-500"
+                              />
+                            </div>
+
+                            <div className="sm:col-span-4">
+                              <label className="block text-[9px] font-mono text-stone-400 mb-0.5">
+                                Catatan Default Jenis
+                              </label>
+                              <input
+                                type="text"
+                                placeholder="Jika unit tanpa model"
+                                value={jenisDraft.catatan}
+                                onChange={(e) =>
+                                  setDraftStandards((prev) => ({
+                                    ...prev,
+                                    [grp.jenisKey]: {
+                                      ...jenisDraft,
+                                      jenisUnit: grp.jenisLabel,
+                                      catatan: e.target.value,
+                                    },
+                                  }))
+                                }
+                                className="w-full bg-stone-900 border border-stone-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-stone-300 focus:outline-none focus:border-amber-500"
+                              />
+                            </div>
+                          </div>
+
+                          {/* Daftar Model Unit di bawah Jenis ini */}
+                          {grp.modelList.length === 0 ? (
+                            <div className="px-3 py-2 text-[10px] font-mono text-stone-500 italic">
+                              Belum ada Model Unit terdaftar pada jenis ini di Modul 1 — Anda bisa isi Default Jenis di atas atau tambah Model manual.
+                            </div>
+                          ) : (
+                            <div className="divide-y divide-stone-800/70">
+                              {grp.modelList.map((m) => {
+                                const mDraft = draftStandards[m.key] || {
+                                  jenisUnit: grp.jenisLabel,
+                                  modelUnit: m.modelUnit,
+                                  value: '',
+                                  catatan: '',
+                                };
+                                return (
+                                  <div
+                                    key={m.key}
+                                    className="px-3 py-2.5 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center hover:bg-stone-900/50"
+                                  >
+                                    <div className="sm:col-span-5 pl-2 border-l-2 border-amber-500/50">
+                                      <div className="font-mono font-bold text-stone-100 text-xs">
+                                        Model: <span className="text-amber-300">{m.modelUnit}</span>
+                                      </div>
+                                      <div className="text-[10px] font-mono text-stone-500 truncate">
+                                        {m.count > 0
+                                          ? `${m.count} unit (${m.sampleCns.join(', ')}${m.count > m.sampleCns.length ? ', ...' : ''})`
+                                          : 'Model tambahan manual'}
+                                      </div>
+                                    </div>
+
+                                    <div className="sm:col-span-3">
+                                      <label className="block text-[9px] font-mono text-stone-400 mb-0.5">
+                                        Standar Model (Ltr/HM)
+                                      </label>
+                                      <input
+                                        type="number"
+                                        step="0.1"
+                                        min="0"
+                                        placeholder="Contoh: 22"
+                                        value={mDraft.value}
+                                        onChange={(e) =>
+                                          setDraftStandards((prev) => ({
+                                            ...prev,
+                                            [m.key]: {
+                                              ...mDraft,
+                                              jenisUnit: grp.jenisLabel,
+                                              modelUnit: m.modelUnit,
+                                              value: e.target.value,
+                                            },
+                                          }))
+                                        }
+                                        className="w-full bg-stone-900 border border-stone-700 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold tabular-nums text-amber-300 focus:outline-none focus:border-amber-500"
+                                      />
+                                    </div>
+
+                                    <div className="sm:col-span-4">
+                                      <label className="block text-[9px] font-mono text-stone-400 mb-0.5">
+                                        Catatan Model
+                                      </label>
+                                      <input
+                                        type="text"
+                                        placeholder="Mis. Engine SAA6D107"
+                                        value={mDraft.catatan}
+                                        onChange={(e) =>
+                                          setDraftStandards((prev) => ({
+                                            ...prev,
+                                            [m.key]: {
+                                              ...mDraft,
+                                              jenisUnit: grp.jenisLabel,
+                                              modelUnit: m.modelUnit,
+                                              catatan: e.target.value,
+                                            },
+                                          }))
+                                        }
+                                        className="w-full bg-stone-900 border border-stone-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-stone-200 focus:outline-none focus:border-amber-500"
+                                      />
+                                    </div>
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    });
+                  })()}
                 </div>
               </div>
 
@@ -1393,7 +1827,8 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
                   Rincian Riwayat Interval Konsumsi (View-Only)
                 </div>
                 <h3 className="text-sm font-black text-stone-100 font-mono">
-                  {inspectedRow.noUnit} • {inspectedRow.jenisUnit} ({inspectedRow.namaAlat})
+                  {inspectedRow.noUnit} • {inspectedRow.jenisUnit}{' '}
+                  {inspectedRow.modelUnit !== '-' ? `(${inspectedRow.modelUnit})` : ''} — {inspectedRow.namaAlat}
                 </h3>
               </div>
               <button
@@ -1422,7 +1857,9 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
                   </div>
                 </div>
                 <div className="p-2.5 rounded-xl bg-stone-950 border border-stone-800">
-                  <div className="text-[10px] text-stone-400">Standar Jenis Unit</div>
+                  <div className="text-[10px] text-stone-400">
+                    Standar ({inspectedRow.standardSource === 'MODEL' ? 'Model Unit' : inspectedRow.standardSource === 'JENIS' ? 'Default Jenis' : 'Model / Jenis'})
+                  </div>
                   <div className="text-sm font-black text-blue-300 tabular-nums">
                     {inspectedRow.standardLimit !== null
                       ? `${inspectedRow.standardLimit.toFixed(2)} L/HM`

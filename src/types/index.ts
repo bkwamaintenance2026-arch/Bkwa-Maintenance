@@ -1485,10 +1485,11 @@ export interface RplPackage {
 }
 
 // ==========================================
-// MODUL 4: STANDAR KONSUMSI FUEL PER JENIS UNIT
+// MODUL 4: STANDAR KONSUMSI FUEL PER JENIS & MODEL UNIT
 // ==========================================
 export interface FuelConsumptionStandardEntry {
   jenisUnit: string;
+  modelUnit?: string; // Model unit spesifik (mis. PC200-8, 320D, FM 260). Kosong = default Jenis Unit
   maxLtrPerHm: number; // Batas wajar maksimal pemakaian solar (Liter / HM)
   catatan?: string;
   updatedAt?: string;
@@ -1496,5 +1497,6 @@ export interface FuelConsumptionStandardEntry {
 }
 
 export type FuelConsumptionStandardsMap = Record<string, FuelConsumptionStandardEntry>;
+
 
 

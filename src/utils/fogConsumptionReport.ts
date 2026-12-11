@@ -6,7 +6,10 @@ import {
   GreaseDistributionRecord,
   FuelConsumptionStandardsMap,
 } from '../types';
-import { normalizeJenisUnitKey } from './storage';
+import {
+  normalizeJenisUnitKey,
+  resolveFuelConsumptionStandard,
+} from './storage';
 
 export type FogReportCategory = 'FUEL' | 'OIL' | 'GREASE';
 
@@ -50,6 +53,7 @@ export interface FogConsumptionUnitRow {
   unitKey: string;
   noUnit: string;
   jenisUnit: string;
+  modelUnit: string;
   namaAlat: string;
   unitSatuan: string; // 'Ltr' | 'Kg'
   dailyCells: Record<string, FogDailyCell>;
@@ -63,7 +67,8 @@ export interface FogConsumptionUnitRow {
   lastDeltaHm: number | null;
   lastFillQty: number | null;
   actualConsumption: number | null; // Ltr/HM dari interval terakhir
-  standardLimit: number | null; // Batas maksimal Ltr/HM dari Jenis Unit
+  standardLimit: number | null; // Batas maksimal Ltr/HM (prioritas Model Unit, fallback Jenis Unit)
+  standardSource: 'MODEL' | 'JENIS' | null;
   status: FuelConsumptionEvalStatus;
   periodBorosCount: number;
   periodAnomalyHmCount: number;
@@ -80,6 +85,7 @@ export interface FogConsumptionMatrixResult {
   isCompactDateMode: boolean; // true jika rentang > 62 hari sehingga hanya tanggal bertransaksi yg tampil
   rows: FogConsumptionUnitRow[];
   distinctJenisUnits: string[];
+  distinctModelUnits: string[];
   distinctNoUnits: string[];
   summary: {
     totalUnits: number;
@@ -206,6 +212,7 @@ export interface ComputeFogConsumptionParams {
   startDate: string;
   endDate: string;
   selectedJenis: string;
+  selectedModel?: string;
   selectedUnit: string;
   searchQuery: string;
   onlyUnitsWithTransactions?: boolean;
@@ -223,6 +230,7 @@ export function computeFogConsumptionMatrix({
   startDate,
   endDate,
   selectedJenis,
+  selectedModel = 'ALL',
   selectedUnit,
   searchQuery,
   onlyUnitsWithTransactions = false,
@@ -233,7 +241,7 @@ export function computeFogConsumptionMatrix({
   // 1. Canonical Map dari Modul 1 Master Aset (1 baris unik per No Unit)
   const unitMetaMap = new Map<
     string,
-    { noUnit: string; jenisUnit: string; namaAlat: string; compactKey: string }
+    { noUnit: string; jenisUnit: string; modelUnit: string; namaAlat: string; compactKey: string }
   >();
   const compactToStrict = new Map<string, string>();
 
@@ -245,6 +253,7 @@ export function computeFogConsumptionMatrix({
       unitMetaMap.set(strict, {
         noUnit: (u.cnNew || '').trim(),
         jenisUnit: (u.jenis || 'Lainnya').trim() || 'Lainnya',
+        modelUnit: (u.modelUnit || '').trim() || '-',
         namaAlat: (u.namaAlat || '-').trim() || '-',
         compactKey: compact,
       });
@@ -350,6 +359,7 @@ export function computeFogConsumptionMatrix({
       unitMetaMap.set(resolvedKey, {
         noUnit: ev.unitRaw.trim(),
         jenisUnit: (ev.jenisFallback || 'Unit Lainnya').trim() || 'Unit Lainnya',
+        modelUnit: '-',
         namaAlat: (ev.namaFallback || '-').trim() || '-',
         compactKey: compact,
       });
@@ -366,11 +376,13 @@ export function computeFogConsumptionMatrix({
     eventsByUnit.set(resolvedKey, list);
   });
 
-  // Kumpulkan daftar filter Jenis Unit & No Unit dari seluruh unit terdaftar
+  // Kumpulkan daftar filter Jenis Unit, Model Unit & No Unit dari seluruh unit terdaftar
   const distinctJenisSet = new Set<string>();
+  const distinctModelSet = new Set<string>();
   const distinctUnitSet = new Set<string>();
   unitMetaMap.forEach((meta) => {
     if (meta.jenisUnit) distinctJenisSet.add(meta.jenisUnit);
+    if (meta.modelUnit && meta.modelUnit !== '-') distinctModelSet.add(meta.modelUnit);
     if (meta.noUnit) distinctUnitSet.add(meta.noUnit);
   });
 
@@ -386,8 +398,13 @@ export function computeFogConsumptionMatrix({
       return a.id.localeCompare(b.id);
     });
 
-    const stdEntry = standards[normalizeJenisUnitKey(meta.jenisUnit)];
-    const standardLimit = stdEntry && stdEntry.maxLtrPerHm > 0 ? stdEntry.maxLtrPerHm : null;
+    const resolvedStd = resolveFuelConsumptionStandard(
+      standards,
+      meta.jenisUnit,
+      meta.modelUnit !== '-' ? meta.modelUnit : undefined
+    );
+    const standardLimit = resolvedStd ? resolvedStd.maxLtrPerHm : null;
+    const standardSource = resolvedStd ? resolvedStd.source : null;
 
     // Evaluasi berurutan setiap fill yang memiliki HM > 0 terhadap fill HM > 0 tepat sebelumnya
     let prevHmEvent: NormalizedFillEvent | null = null;
@@ -529,6 +546,7 @@ export function computeFogConsumptionMatrix({
       unitKey,
       noUnit: meta.noUnit,
       jenisUnit: meta.jenisUnit,
+      modelUnit: meta.modelUnit,
       namaAlat: meta.namaAlat,
       unitSatuan,
       dailyCells,
@@ -542,6 +560,7 @@ export function computeFogConsumptionMatrix({
       lastFillQty: lastInterval ? lastInterval.qty : lastHmEv ? lastHmEv.qty : null,
       actualConsumption: lastInterval ? lastInterval.ratio : null,
       standardLimit,
+      standardSource,
       status,
       periodBorosCount,
       periodAnomalyHmCount,
@@ -553,12 +572,17 @@ export function computeFogConsumptionMatrix({
     });
   });
 
-  // 5. Terapkan Filter UI (Jenis Unit, No Unit, Pencarian, Hanya Terisi, Status)
+  // 5. Terapkan Filter UI (Jenis Unit, Model Unit, No Unit, Pencarian, Hanya Terisi, Status)
   const q = searchQuery.trim().toLowerCase();
   const filteredRows = allComputedRows
     .filter((row) => {
       if (selectedJenis !== 'ALL') {
         if (normalizeJenisUnitKey(row.jenisUnit) !== normalizeJenisUnitKey(selectedJenis)) {
+          return false;
+        }
+      }
+      if (selectedModel !== 'ALL') {
+        if (normalizeJenisUnitKey(row.modelUnit) !== normalizeJenisUnitKey(selectedModel)) {
           return false;
         }
       }
@@ -574,7 +598,7 @@ export function computeFogConsumptionMatrix({
         if (row.status !== statusFilter) return false;
       }
       if (q) {
-        const hay = `${row.noUnit} ${row.jenisUnit} ${row.namaAlat} ${row.variantsUsed.join(' ')}`.toLowerCase();
+        const hay = `${row.noUnit} ${row.jenisUnit} ${row.modelUnit} ${row.namaAlat} ${row.variantsUsed.join(' ')}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -623,6 +647,7 @@ export function computeFogConsumptionMatrix({
     isCompactDateMode,
     rows: filteredRows,
     distinctJenisUnits: Array.from(distinctJenisSet).sort((a, b) => a.localeCompare(b, 'id')),
+    distinctModelUnits: Array.from(distinctModelSet).sort((a, b) => a.localeCompare(b, 'id')),
     distinctNoUnits: Array.from(distinctUnitSet).sort((a, b) => a.localeCompare(b, 'id', { numeric: true })),
     summary,
   };

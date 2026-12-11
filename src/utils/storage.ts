@@ -7168,11 +7168,55 @@ export function deleteRplPackage(id: string): { success: boolean; message: strin
 }
 
 // ==========================================
-// --- MODUL 4 TAB REPORT KONSUMSI FOG: STANDAR KONSUMSI FUEL PER JENIS UNIT ---
+// --- MODUL 4 TAB REPORT KONSUMSI FOG: STANDAR KONSUMSI FUEL PER JENIS & MODEL UNIT ---
 // ==========================================
 
 export function normalizeJenisUnitKey(jenisUnit: string | undefined): string {
   return (jenisUnit || '').trim().toUpperCase().replace(/\s+/g, ' ');
+}
+
+export function makeFuelStandardStorageKey(jenisUnit: string | undefined, modelUnit?: string): string {
+  const normJenis = normalizeJenisUnitKey(jenisUnit);
+  const normModel = normalizeJenisUnitKey(modelUnit);
+  if (!normJenis && !normModel) return '';
+  if (normModel) return `${normJenis || 'UMUM'}||${normModel}`;
+  return normJenis;
+}
+
+export function resolveFuelConsumptionStandard(
+  standards: FuelConsumptionStandardsMap,
+  jenisUnit: string | undefined,
+  modelUnit?: string
+): { maxLtrPerHm: number; source: 'MODEL' | 'JENIS'; entry: FuelConsumptionStandardEntry } | null {
+  const normJenis = normalizeJenisUnitKey(jenisUnit);
+  const normModel = normalizeJenisUnitKey(modelUnit);
+
+  if (normModel) {
+    // 1. Cek kecocokan persis (Jenis + Model)
+    const exactKey = makeFuelStandardStorageKey(normJenis, normModel);
+    const exact = standards[exactKey];
+    if (exact && exact.maxLtrPerHm > 0) {
+      return { maxLtrPerHm: exact.maxLtrPerHm, source: 'MODEL', entry: exact };
+    }
+
+    // 2. Cek kecocokan Model yang sama jika jenis di transaksi sedikit berbeda
+    const byModelOnly = (Object.values(standards) as FuelConsumptionStandardEntry[]).find(
+      (st) => st.modelUnit && normalizeJenisUnitKey(st.modelUnit) === normModel && st.maxLtrPerHm > 0
+    );
+    if (byModelOnly) {
+      return { maxLtrPerHm: byModelOnly.maxLtrPerHm, source: 'MODEL', entry: byModelOnly };
+    }
+  }
+
+  // 3. Fallback ke standar default Jenis Unit
+  if (normJenis) {
+    const byJenis = standards[normJenis];
+    if (byJenis && byJenis.maxLtrPerHm > 0) {
+      return { maxLtrPerHm: byJenis.maxLtrPerHm, source: 'JENIS', entry: byJenis };
+    }
+  }
+
+  return null;
 }
 
 export function getFuelConsumptionStandards(): FuelConsumptionStandardsMap {
@@ -7190,11 +7234,14 @@ export function getFuelConsumptionStandards(): FuelConsumptionStandardsMap {
       if (!val || typeof val !== 'object') return;
       const entry = val as Partial<FuelConsumptionStandardEntry>;
       const maxVal = Number(entry.maxLtrPerHm);
-      const jenisLabel = (entry.jenisUnit || key || '').trim();
-      const normKey = normalizeJenisUnitKey(jenisLabel || key);
+      const keyParts = key.split('||');
+      const jenisLabel = (entry.jenisUnit || keyParts[0] || '').trim();
+      const modelLabel = (entry.modelUnit || (keyParts.length > 1 ? keyParts[1] : '') || '').trim();
+      const normKey = makeFuelStandardStorageKey(jenisLabel, modelLabel || undefined);
       if (!normKey || isNaN(maxVal) || maxVal <= 0) return;
       clean[normKey] = {
-        jenisUnit: jenisLabel || normKey,
+        jenisUnit: jenisLabel || normalizeJenisUnitKey(keyParts[0]),
+        ...(modelLabel ? { modelUnit: modelLabel } : {}),
         maxLtrPerHm: Number(maxVal.toFixed(2)),
         catatan: typeof entry.catatan === 'string' ? entry.catatan.trim() : undefined,
         updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : undefined,
@@ -7228,11 +7275,14 @@ export function saveFuelConsumptionStandards(
     Object.entries(standardsInput || {}).forEach(([rawKey, val]) => {
       if (!val) return;
       const maxVal = Number(val.maxLtrPerHm);
-      const jenisLabel = (val.jenisUnit || rawKey || '').trim();
-      const normKey = normalizeJenisUnitKey(jenisLabel || rawKey);
+      const keyParts = rawKey.split('||');
+      const jenisLabel = (val.jenisUnit || keyParts[0] || '').trim();
+      const modelLabel = (val.modelUnit || (keyParts.length > 1 ? keyParts[1] : '') || '').trim();
+      const normKey = makeFuelStandardStorageKey(jenisLabel, modelLabel || undefined);
       if (!normKey || isNaN(maxVal) || maxVal <= 0) return;
       sanitized[normKey] = {
-        jenisUnit: jenisLabel || normKey,
+        jenisUnit: jenisLabel || normalizeJenisUnitKey(keyParts[0]),
+        ...(modelLabel ? { modelUnit: modelLabel } : {}),
         maxLtrPerHm: Number(maxVal.toFixed(2)),
         catatan: val.catatan ? String(val.catatan).trim() : undefined,
         updatedAt: val.updatedAt || now,
@@ -7252,12 +7302,12 @@ export function saveFuelConsumptionStandards(
 
     logActivity({
       aksi: 'UPDATE',
-      keterangan: `Update Standar Konsumsi Fuel per Jenis Unit (${Object.keys(sanitized).length} jenis unit diatur oleh Developer ${updater})`,
+      keterangan: `Update Standar Konsumsi Fuel per Model/Jenis Unit (${Object.keys(sanitized).length} aturan standar diatur oleh Developer ${updater})`,
     });
 
     return {
       success: true,
-      message: `Standar Konsumsi Fuel berhasil disimpan (${Object.keys(sanitized).length} jenis unit) & disinkronkan ke Cloud!`,
+      message: `Standar Konsumsi Fuel berhasil disimpan (${Object.keys(sanitized).length} aturan standar) & disinkronkan ke Cloud!`,
       standards: sanitized,
     };
   } catch (e) {
