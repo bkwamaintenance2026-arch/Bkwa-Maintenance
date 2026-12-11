@@ -137,6 +137,7 @@ type ManpowerTableSortKey =
   | 'jamStart'
   | 'durasi'
   | 'keterangan'
+  | 'catatan'
   | 'statusApproval';
 
 const SORT_KEY_LABELS: Record<ManpowerTableSortKey, string> = {
@@ -146,6 +147,7 @@ const SORT_KEY_LABELS: Record<ManpowerTableSortKey, string> = {
   jamStart: 'Jam Mulai',
   durasi: 'Durasi',
   keterangan: 'Keterangan',
+  catatan: 'Catatan / Uraian',
   statusApproval: 'Approval Kabag',
 };
 
@@ -725,6 +727,20 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
           case 'keterangan':
             cmp = (a.keterangan || '').localeCompare(b.keterangan || '', 'id', { sensitivity: 'base' });
             break;
+          case 'catatan': {
+            const catA = (a.catatan || '').trim();
+            const catB = (b.catatan || '').trim();
+            if (!catA && !catB) {
+              cmp = 0;
+            } else if (!catA) {
+              return 1;
+            } else if (!catB) {
+              return -1;
+            } else {
+              cmp = catA.localeCompare(catB, 'id', { sensitivity: 'base' });
+            }
+            break;
+          }
           case 'statusApproval': {
             const appA = a.statusApproval === 'DISETUJUI' ? 1 : 0;
             const appB = b.statusApproval === 'DISETUJUI' ? 1 : 0;
@@ -1974,7 +1990,27 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
                     )}
                   </button>
                 </th>
-                <th className="py-3 px-3 whitespace-nowrap">CATATAN / URAIAN</th>
+                <th className="py-2.5 px-3 whitespace-nowrap">
+                  <button
+                    type="button"
+                    onClick={() => handleSortColumn('catatan')}
+                    className={`inline-flex items-center gap-1.5 font-mono uppercase text-[10px] tracking-wider transition cursor-pointer select-none whitespace-nowrap ${
+                      sortKey === 'catatan' ? 'text-amber-400 font-black' : 'text-stone-400 hover:text-stone-200'
+                    }`}
+                    title="Urutkan berdasarkan CATATAN / URAIAN"
+                  >
+                    <span>CATATAN / URAIAN</span>
+                    {sortKey === 'catatan' ? (
+                      sortDirection === 'asc' ? (
+                        <ArrowUp className="w-3 h-3 text-amber-400 shrink-0" />
+                      ) : (
+                        <ArrowDown className="w-3 h-3 text-amber-400 shrink-0" />
+                      )
+                    ) : (
+                      <ArrowUpDown className="w-3 h-3 text-stone-600 shrink-0" />
+                    )}
+                  </button>
+                </th>
                 <th className="py-3 px-3 whitespace-nowrap">DIBUAT OLEH</th>
                 <th className="py-2.5 px-3 whitespace-nowrap">
                   <button
