@@ -5970,6 +5970,7 @@ export function getAllOutFieldFuelRecords(): OutFieldFuelRecord[] {
 
       return {
         ...item,
+        hmKm: item.hmKm !== undefined && item.hmKm !== null ? Number(item.hmKm) || 0 : undefined,
         jmlLtr,
         ritaseBatuBaik: Number(item.ritaseBatuBaik) || 0,
         ritaseBatuPecelan: Number(item.ritaseBatuPecelan) || 0,

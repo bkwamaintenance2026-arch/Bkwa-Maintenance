@@ -49,7 +49,8 @@ import {
   Sparkles,
   HelpCircle,
   ArrowRight,
-  FileDown
+  FileDown,
+  Gauge
 } from 'lucide-react';
 
 interface OutFieldFuelSubViewProps {
@@ -135,6 +136,8 @@ export const OutFieldFuelSubView: React.FC<OutFieldFuelSubViewProps> = ({
   // 4. CN_NEW & Nama Alat
   const [cnNew, setCnNew] = useState<string>('');
   const [namaAlat, setNamaAlat] = useState<string>('');
+  // HM / KM unit saat pengisian
+  const [hmKm, setHmKm] = useState<number | ''>('');
   // 5. Jml (Ltr)
   const [jmlLtr, setJmlLtr] = useState<number | ''>(100);
   // 6. Job & Ritase di masing-masing pilihan
@@ -285,6 +288,10 @@ export const OutFieldFuelSubView: React.FC<OutFieldFuelSubViewProps> = ({
       if (!selectedJenis && found.jenis) {
         setSelectedJenis(found.jenis);
       }
+      const unitHm = (found as any).currentHours ?? (found as any).hmKm ?? '';
+      if (!editingId && (hmKm === '' || hmKm === 0) && unitHm !== '') {
+        setHmKm(Number(unitHm));
+      }
     }
   };
 
@@ -299,6 +306,8 @@ export const OutFieldFuelSubView: React.FC<OutFieldFuelSubViewProps> = ({
     const initialUnit = matching[0] || units[0];
     setCnNew(initialUnit ? getUnitCn(initialUnit) : '');
     setNamaAlat(initialUnit ? getUnitName(initialUnit) : '');
+    const initialHm = (initialUnit as any)?.currentHours ?? (initialUnit as any)?.hmKm ?? '';
+    setHmKm(initialHm !== '' ? Number(initialHm) : '');
     setKodeSpbu('SPBU 44.571.01 (Purwosari)');
     setJmlLtr(100);
     setSelectedJob('Batu Baik');
@@ -341,6 +350,7 @@ export const OutFieldFuelSubView: React.FC<OutFieldFuelSubViewProps> = ({
     setKodeSpbu(item.kodeSpbu);
     setCnNew(item.cnNew);
     setNamaAlat(item.namaAlat);
+    setHmKm(item.hmKm !== undefined && item.hmKm !== null && Number(item.hmKm) > 0 ? Number(item.hmKm) : '');
     setJmlLtr(item.jmlLtr);
     setSelectedJob((item.job as OutFieldFuelJobType) || 'Batu Baik');
     setRitaseBatuBaik(item.ritaseBatuBaik || '');
@@ -389,6 +399,7 @@ export const OutFieldFuelSubView: React.FC<OutFieldFuelSubViewProps> = ({
       kodeSpbu: kodeSpbu.trim(),
       cnNew: cnNew.trim(),
       namaAlat: namaAlat.trim() || cnNew.trim(),
+      hmKm: hmKm === '' ? 0 : Number(hmKm),
       jmlLtr: Number(jmlLtr),
       job: selectedJob,
       ritaseBatuBaik: Number(ritaseBatuBaik) || 0,
@@ -619,6 +630,7 @@ export const OutFieldFuelSubView: React.FC<OutFieldFuelSubViewProps> = ({
         `${r.tanggal} (${r.jam || '08:00'})\n${r.noTransaksi}`,
         `${r.kodeSpbu}\n${r.namaOperator || '-'}`,
         `${r.cnNew}\n${r.namaAlat || '-'}`,
+        Number(r.hmKm) > 0 ? Number(r.hmKm).toLocaleString('id-ID') : '-',
         `${(Number(r.jmlLtr) || 0).toLocaleString('id-ID')} L`,
         `${r.job || '-'}\n${r.ritaseTotal || 0} Rit`,
         `Rp ${fuelNet.toLocaleString('id-ID')}${Number(r.angkaPembulatan) ? `\n(Bulat ${Number(r.angkaPembulatan) > 0 ? '+' : ''}${Number(r.angkaPembulatan).toLocaleString('id-ID')})` : ''}`,
@@ -654,6 +666,7 @@ export const OutFieldFuelSubView: React.FC<OutFieldFuelSubViewProps> = ({
         'Tanggal, Jam & No Bon',
         'Kode SPBU & Sopir',
         'CN Unit & Alat',
+        'HM / KM',
         'Solar (Ltr)',
         'Job & Ritase',
         'Pembelian Solar',
@@ -666,7 +679,7 @@ export const OutFieldFuelSubView: React.FC<OutFieldFuelSubViewProps> = ({
       grandTotalRow: [
         {
           content: `GRAND TOTAL SPBU LUAR (${filteredRecords.length} Bon Transaksi)`,
-          colSpan: 4,
+          colSpan: 5,
           styles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], fontStyle: 'bold', halign: 'right' },
         },
         {
@@ -692,16 +705,17 @@ export const OutFieldFuelSubView: React.FC<OutFieldFuelSubViewProps> = ({
         },
       ],
       columnStyles: {
-        0: { cellWidth: 9, halign: 'center' },
-        1: { cellWidth: 28 },
-        2: { cellWidth: 34 },
-        3: { cellWidth: 28 },
-        4: { cellWidth: 18, halign: 'right', fontStyle: 'bold' },
-        5: { cellWidth: 24 },
-        6: { cellWidth: 30, halign: 'right' },
-        7: { cellWidth: 28, halign: 'right', fontStyle: 'bold' },
-        8: { cellWidth: 26, halign: 'right' },
-        9: { cellWidth: 'auto', halign: 'right', fontStyle: 'bold' },
+        0: { cellWidth: 8, halign: 'center' },
+        1: { cellWidth: 26 },
+        2: { cellWidth: 32 },
+        3: { cellWidth: 26 },
+        4: { cellWidth: 16, halign: 'right' },
+        5: { cellWidth: 16, halign: 'right', fontStyle: 'bold' },
+        6: { cellWidth: 22 },
+        7: { cellWidth: 28, halign: 'right' },
+        8: { cellWidth: 26, halign: 'right', fontStyle: 'bold' },
+        9: { cellWidth: 24, halign: 'right' },
+        10: { cellWidth: 'auto', halign: 'right', fontStyle: 'bold' },
       },
       kpis: [
         { label: 'Total Transaksi', value: `${filteredRecords.length} Bon SPBU`, accent: 'slate' },
@@ -735,6 +749,7 @@ export const OutFieldFuelSubView: React.FC<OutFieldFuelSubViewProps> = ({
       'Kode SPBU',
       'CN NEW',
       'Nama Alat',
+      'HM / KM',
       'Jumlah (Ltr)',
       'Job Utama',
       'Rit Batu Baik',
@@ -763,6 +778,7 @@ export const OutFieldFuelSubView: React.FC<OutFieldFuelSubViewProps> = ({
       `"${r.kodeSpbu || ''}"`,
       r.cnNew,
       `"${r.namaAlat || ''}"`,
+      r.hmKm ?? 0,
       r.jmlLtr,
       `"${r.job || ''}"`,
       r.ritaseBatuBaik || 0,
@@ -1108,6 +1124,7 @@ export const OutFieldFuelSubView: React.FC<OutFieldFuelSubViewProps> = ({
                 <th className="py-3 px-3">Tanggal &amp; Jam</th>
                 <th className="py-3 px-3">Kode SPBU</th>
                 <th className="py-3 px-3">Unit CN &amp; Jenis</th>
+                <th className="py-3 px-3 text-right">HM / KM</th>
                 <th className="py-3 px-3 text-right">Solar (Ltr)</th>
                 <th className="py-3 px-3">Job &amp; Ritase</th>
                 <th className="py-3 px-3 text-right">Pembelian Solar &amp; Pembulatan</th>
@@ -1120,7 +1137,7 @@ export const OutFieldFuelSubView: React.FC<OutFieldFuelSubViewProps> = ({
             <tbody className="divide-y divide-stone-800/80 font-mono">
               {filteredRecords.length === 0 ? (
                 <tr>
-                  <td colSpan={11} className="py-12 text-center text-stone-500 text-xs">
+                  <td colSpan={12} className="py-12 text-center text-stone-500 text-xs">
                     Belum ada catatan pemakaian solar SPBU luar yang sesuai filter.
                   </td>
                 </tr>
@@ -1129,7 +1146,7 @@ export const OutFieldFuelSubView: React.FC<OutFieldFuelSubViewProps> = ({
                   <React.Fragment key={grp.key}>
                     {/* Header Group */}
                     <tr className="bg-rose-950/40 border-y border-rose-500/30">
-                      <td colSpan={11} className="py-2 px-3 font-mono font-bold text-rose-300 text-xs">
+                      <td colSpan={12} className="py-2 px-3 font-mono font-bold text-rose-300 text-xs">
                         ▸ {sortBy === 'UNIT' ? `UNIT: ${grp.label}` : grp.label} ({grp.items.length} Bon Transaksi)
                       </td>
                     </tr>
@@ -1179,6 +1196,18 @@ export const OutFieldFuelSubView: React.FC<OutFieldFuelSubViewProps> = ({
                             <span className="text-[9.5px] text-stone-500 px-1.5 py-0.2 rounded bg-stone-950 border border-stone-800 inline-block mt-0.5">
                               {r.jenisAlat || 'Dump Truck'}
                             </span>
+                          </td>
+
+                          {/* HM / KM */}
+                          <td className="py-3 px-3 text-right whitespace-nowrap">
+                            {Number(r.hmKm) > 0 ? (
+                              <>
+                                <span className="font-bold text-stone-200">{Number(r.hmKm).toLocaleString('id-ID')}</span>
+                                <span className="text-[9.5px] text-stone-500 block">HM/KM</span>
+                              </>
+                            ) : (
+                              <span className="text-stone-600">-</span>
+                            )}
                           </td>
 
                           {/* Jml Solar (Ltr) */}
@@ -1317,7 +1346,7 @@ export const OutFieldFuelSubView: React.FC<OutFieldFuelSubViewProps> = ({
                     })}
                     {/* Baris Subtotal Group */}
                     <tr className="bg-amber-500/10 border-b-2 border-amber-500/30 font-mono font-bold text-amber-300">
-                      <td colSpan={4} className="py-2.5 px-3 text-right uppercase text-[11px] tracking-wider">
+                      <td colSpan={5} className="py-2.5 px-3 text-right uppercase text-[11px] tracking-wider">
                         SUBTOTAL {sortBy === 'UNIT' ? `UNIT [${grp.key}]` : `TANGGAL [${grp.key}]`} ({grp.items.length} Bon):
                       </td>
                       <td className="py-2.5 px-3 text-right font-black text-amber-400 text-sm">
@@ -1386,6 +1415,18 @@ export const OutFieldFuelSubView: React.FC<OutFieldFuelSubViewProps> = ({
                         <span className="text-[9.5px] text-stone-500 px-1.5 py-0.2 rounded bg-stone-950 border border-stone-800 inline-block mt-0.5">
                           {r.jenisAlat || 'Dump Truck'}
                         </span>
+                      </td>
+
+                      {/* HM / KM */}
+                      <td className="py-3 px-3 text-right whitespace-nowrap">
+                        {Number(r.hmKm) > 0 ? (
+                          <>
+                            <span className="font-bold text-stone-200">{Number(r.hmKm).toLocaleString('id-ID')}</span>
+                            <span className="text-[9.5px] text-stone-500 block">HM/KM</span>
+                          </>
+                        ) : (
+                          <span className="text-stone-600">-</span>
+                        )}
                       </td>
 
                       {/* Jml Solar (Ltr) */}
@@ -1526,7 +1567,7 @@ export const OutFieldFuelSubView: React.FC<OutFieldFuelSubViewProps> = ({
 
               {filteredRecords.length > 0 && (
                 <tr className="bg-stone-950 font-mono font-bold text-stone-100 border-t-2 border-stone-700">
-                  <td colSpan={4} className="py-3 px-3 text-right uppercase text-xs tracking-wider text-amber-400">
+                  <td colSpan={5} className="py-3 px-3 text-right uppercase text-xs tracking-wider text-amber-400">
                     GRAND TOTAL SPBU LUAR ({filteredRecords.length} Bon Transaksi):
                   </td>
                   <td className="py-3 px-3 text-right font-black text-amber-400 text-sm">
@@ -1593,6 +1634,12 @@ export const OutFieldFuelSubView: React.FC<OutFieldFuelSubViewProps> = ({
                 <div className="flex justify-between items-center">
                   <span className="text-stone-400">Nama Alat:</span>
                   <span className="text-stone-200">{viewingRecord.namaAlat}</span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-stone-400">HM / KM Saat Pengisian:</span>
+                  <span className="font-bold text-stone-100">
+                    {Number(viewingRecord.hmKm) > 0 ? `${Number(viewingRecord.hmKm).toLocaleString('id-ID')} HM/KM` : '-'}
+                  </span>
                 </div>
                 <div className="flex justify-between items-center">
                   <span className="text-stone-400">Lokasi / Kode SPBU:</span>
@@ -1882,25 +1929,48 @@ export const OutFieldFuelSubView: React.FC<OutFieldFuelSubViewProps> = ({
                 </div>
               </div>
 
-              {/* Jml (Ltr) */}
-              <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30">
-                <label className="block text-amber-300 font-bold mb-1.5 text-xs">
-                  Jumlah Pengisian Fuel (Liter) *
-                </label>
-                <div className="flex items-center gap-2">
-                  <input
-                    type="number"
-                    step="any"
-                    min="1"
-                    required
-                    value={jmlLtr}
-                    onChange={(e) => setJmlLtr(e.target.value === '' ? '' : Number(e.target.value))}
-                    placeholder="Contoh: 100"
-                    className="flex-1 px-3 py-2 bg-stone-950 border border-stone-800 rounded-xl text-amber-400 text-sm font-bold font-mono focus:outline-none focus:border-amber-500"
-                  />
-                  <span className="text-xs font-bold text-amber-300 px-3 py-2 rounded-xl bg-stone-950 border border-stone-800">
-                    LITER
-                  </span>
+              {/* HM / KM & Jml (Ltr) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30">
+                <div>
+                  <label className="block text-stone-200 font-bold mb-1.5 text-xs flex items-center gap-1.5">
+                    <Gauge className="w-3.5 h-3.5 text-amber-400" />
+                    <span>HM / KM Unit Saat Pengisian</span>
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      value={hmKm}
+                      onChange={(e) => setHmKm(e.target.value === '' ? '' : Number(e.target.value))}
+                      placeholder="Contoh: 125400 atau 1450.5"
+                      className="flex-1 px-3 py-2 bg-stone-950 border border-stone-800 rounded-xl text-stone-100 text-sm font-bold font-mono focus:outline-none focus:border-amber-500"
+                    />
+                    <span className="text-[11px] font-bold text-stone-300 px-2.5 py-2 rounded-xl bg-stone-950 border border-stone-800">
+                      HM/KM
+                    </span>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block text-amber-300 font-bold mb-1.5 text-xs">
+                    Jumlah Pengisian Fuel (Liter) *
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="number"
+                      step="any"
+                      min="1"
+                      required
+                      value={jmlLtr}
+                      onChange={(e) => setJmlLtr(e.target.value === '' ? '' : Number(e.target.value))}
+                      placeholder="Contoh: 100"
+                      className="flex-1 px-3 py-2 bg-stone-950 border border-stone-800 rounded-xl text-amber-400 text-sm font-bold font-mono focus:outline-none focus:border-amber-500"
+                    />
+                    <span className="text-xs font-bold text-amber-300 px-3 py-2 rounded-xl bg-stone-950 border border-stone-800">
+                      LITER
+                    </span>
+                  </div>
                 </div>
               </div>
 

@@ -1330,6 +1330,7 @@ export interface OutFieldFuelRecord {
   kodeSpbu: string;          // Kode SPBU
   cnNew: string;             // CN_NEW dikelompokkan sesuai Jenis
   namaAlat: string;          // Otomatis muncul ketika CN_NEW dipilih
+  hmKm?: number;             // HM / KM unit saat pengisian SPBU luar
   jmlLtr: number;            // Jumlah (Ltr)
   // Job & Ritase:
   job: OutFieldFuelJobType | string; // Pilihan Job utama
