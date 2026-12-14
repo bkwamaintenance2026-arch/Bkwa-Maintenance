@@ -111,7 +111,7 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
     finishJob: string;
     detailPekerjaan: string;
     progress: string;
-    statusUnit: 'READY' | 'BREAKDOWN' | 'LIMIT OPERASI';
+    statusUnit: 'READY' | 'BREAKDOWN' | 'LIMIT OPERASI' | 'PLANNING';
     pic1: string;
     pic2: string;
     pic3: string;
@@ -145,7 +145,7 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
   const [selectedUnit, setSelectedUnit] = useState<string>('');
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'READY' | 'BREAKDOWN' | 'LIMIT OPERASI'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'READY' | 'BREAKDOWN' | 'LIMIT OPERASI' | 'PLANNING'>('ALL');
   const [componentFilter, setComponentFilter] = useState<string>('');
   const [searchKeyword, setSearchKeyword] = useState<string>('');
 
@@ -390,7 +390,10 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
     const readyCount = filteredBreakdowns.filter(
       (b) => (b.statusUnit || '').toUpperCase().trim() === 'READY'
     ).length;
-    const activeCount = totalRecords - readyCount;
+    const activeCount = filteredBreakdowns.filter((b) => {
+      const st = (b.statusUnit || 'BREAKDOWN').toUpperCase().trim();
+      return st !== 'READY' && st !== 'PLANNING';
+    }).length;
 
     // Total part terpasang
     let totalPartsReplaced = 0;
@@ -642,7 +645,7 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
       finishJob: u.finishJob || '',
       detailPekerjaan: u.detailPekerjaan || u.detailKerusakan || '',
       progress: u.progress || 'On Progress',
-      statusUnit: (u.statusUnit || 'BREAKDOWN') as 'READY' | 'BREAKDOWN' | 'LIMIT OPERASI',
+      statusUnit: (u.statusUnit || 'BREAKDOWN') as 'READY' | 'BREAKDOWN' | 'LIMIT OPERASI' | 'PLANNING',
       pic1: u.pic1 || '',
       pic2: u.pic2 || '',
       pic3: u.pic3 || '',
@@ -1079,10 +1082,11 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
               onChange={(e) => setStatusFilter(e.target.value as any)}
               className="w-full bg-stone-950 border border-stone-700 rounded-xl px-3 py-2 text-xs text-stone-300 font-mono focus:ring-1 focus:ring-amber-500 focus:outline-none"
             >
-              <option value="ALL">Semua Status (READY &amp; Breakdown)</option>
+              <option value="ALL">Semua Status (READY, BD &amp; Planning)</option>
               <option value="READY">READY (Sudah Selesai Diperbaiki)</option>
               <option value="BREAKDOWN">BREAKDOWN (Sedang Perbaikan)</option>
               <option value="LIMIT OPERASI">LIMIT OPERASI (Operasi Terbatas)</option>
+              <option value="PLANNING">PLANNING (Planning Backlog)</option>
             </select>
           </div>
         </div>
@@ -1437,6 +1441,7 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
               const displayProgress = latestUpdate?.progress || b.progress || 'On Progress';
               const isReady = displayStatus === 'READY';
               const isLimit = displayStatus === 'LIMIT OPERASI';
+              const isPlanning = displayStatus === 'PLANNING';
 
               return (
                 <div
@@ -1490,14 +1495,16 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                             ? 'bg-blue-500/20 text-blue-300 border border-blue-500/40'
                             : (b.breakdownType || 'UNSCHEDULE') === 'ACCIDENT'
                             ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
+                            : (b.breakdownType || 'UNSCHEDULE') === 'BACKLOG'
+                            ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
                             : 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
                         }`}
-                        title="Breakdown Type: SC = Schedule, Uns = Unschedule, Acc = Accident"
+                        title="Breakdown Type: SC = Schedule, Uns = Unschedule, Acc = Accident, BL = Backlog"
                       >
                         {(() => {
                           const t = (b.breakdownType || 'UNSCHEDULE').toUpperCase().trim();
-                          const shortCode = t === 'SCHEDULE' ? 'SC' : t === 'ACCIDENT' ? 'Acc' : 'Uns';
-                          const fullLabel = t === 'SCHEDULE' ? 'Schedule' : t === 'ACCIDENT' ? 'Accident' : 'Unschedule';
+                          const shortCode = t === 'SCHEDULE' ? 'SC' : t === 'ACCIDENT' ? 'Acc' : t === 'BACKLOG' ? 'BL' : 'Uns';
+                          const fullLabel = t === 'SCHEDULE' ? 'Schedule' : t === 'ACCIDENT' ? 'Accident' : t === 'BACKLOG' ? 'Backlog' : 'Unschedule';
                           return `${shortCode} (${fullLabel})`;
                         })()}
                       </span>
@@ -1505,6 +1512,8 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                         className={`px-2.5 py-0.5 rounded text-[10px] font-mono font-bold inline-flex items-center gap-1 ${
                           isReady
                             ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
+                            : isPlanning
+                            ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
                             : isLimit
                             ? 'bg-amber-500/20 text-amber-400 border border-amber-500/40'
                             : 'bg-rose-500/20 text-rose-400 border border-rose-500/40'
@@ -1732,6 +1741,7 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                                     >
                                       <option value="BREAKDOWN">BREAKDOWN</option>
                                       <option value="LIMIT OPERASI">LIMIT OPERASI</option>
+                                      <option value="PLANNING">PLANNING</option>
                                       <option value="READY">READY</option>
                                     </select>
                                   </td>
@@ -1808,6 +1818,8 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                                     className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                                       (u.statusUnit || '').toUpperCase().trim() === 'READY'
                                         ? 'bg-emerald-500/20 text-emerald-400'
+                                        : (u.statusUnit || '').toUpperCase().trim() === 'PLANNING'
+                                        ? 'bg-sky-500/20 text-sky-300'
                                         : (u.statusUnit || '').toUpperCase().trim() === 'LIMIT OPERASI'
                                         ? 'bg-amber-500/20 text-amber-400'
                                         : 'bg-rose-500/20 text-rose-400'
@@ -1918,6 +1930,7 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                   const parts = extractAllPartsFromRecord(b);
                   const isReady = (b.statusUnit || 'BREAKDOWN').toUpperCase().trim() === 'READY';
                   const isLimit = (b.statusUnit || '').toUpperCase().trim() === 'LIMIT OPERASI';
+                  const isPlanningRow = (b.statusUnit || '').toUpperCase().trim() === 'PLANNING';
                   const moNumber = b.noMaintenanceOrder || b.noNotifikasi || '-';
 
                   return (
@@ -1983,13 +1996,15 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                           </span>
                           {(() => {
                             const t = (b.breakdownType || 'UNSCHEDULE').toUpperCase().trim();
-                            const shortCode = t === 'SCHEDULE' ? 'SC' : t === 'ACCIDENT' ? 'Acc' : 'Uns';
-                            const fullLabel = t === 'SCHEDULE' ? 'Schedule' : t === 'ACCIDENT' ? 'Accident' : 'Unschedule';
+                            const shortCode = t === 'SCHEDULE' ? 'SC' : t === 'ACCIDENT' ? 'Acc' : t === 'BACKLOG' ? 'BL' : 'Uns';
+                            const fullLabel = t === 'SCHEDULE' ? 'Schedule' : t === 'ACCIDENT' ? 'Accident' : t === 'BACKLOG' ? 'Backlog' : 'Unschedule';
                             const badgeStyle =
                               t === 'SCHEDULE'
                                 ? 'bg-blue-500/20 text-blue-300 border border-blue-500/30'
                                 : t === 'ACCIDENT'
                                 ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30'
+                                : t === 'BACKLOG'
+                                ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
                                 : 'bg-amber-500/20 text-amber-300 border border-amber-500/30';
                             return (
                               <span
@@ -2012,6 +2027,8 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                           className={`px-2.5 py-1 rounded text-[10px] font-bold inline-flex items-center gap-1 ${
                             isReady
                               ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
+                              : isPlanningRow
+                              ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
                               : isLimit
                               ? 'bg-amber-500/20 text-amber-400 border border-amber-500/40'
                               : 'bg-rose-500/20 text-rose-400 border border-rose-500/40'
@@ -2168,6 +2185,8 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                       className={`px-2.5 py-0.5 rounded-lg text-xs font-mono font-bold ${
                         (activeModalRecord.statusUnit || '').toUpperCase().trim() === 'READY'
                           ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
+                          : (activeModalRecord.statusUnit || '').toUpperCase().trim() === 'PLANNING'
+                          ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
                           : 'bg-rose-500/20 text-rose-400 border border-rose-500/40'
                       }`}
                     >
@@ -2178,7 +2197,8 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                     {activeModalRecord.noUnit} {activeModalRecord.namaAlat ? `- ${activeModalRecord.namaAlat}` : ''} ({activeModalRecord.jenis || '-'})
                   </h3>
                   <p className="text-xs text-stone-400">
-                    Tanggal Breakdown: {activeModalRecord.tanggal || '-'} | HM: {activeModalRecord.hm || '-'} | Lokasi: {activeModalRecord.lokasi || '-'}
+                    Tanggal {activeModalRecord.statusUnit === 'PLANNING' ? 'Temuan' : 'Breakdown'}: {activeModalRecord.tanggal || '-'} | HM: {activeModalRecord.hm || '-'} | Lokasi: {activeModalRecord.lokasi || '-'}
+                    {activeModalRecord.plannedExecutionDate ? ` | Rencana Eksekusi: ${activeModalRecord.plannedExecutionDate}` : ''}
                   </p>
                 </div>
               </div>
@@ -2448,6 +2468,8 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                                 className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                                   entry.statusUnit === 'READY'
                                     ? 'bg-emerald-500/20 text-emerald-400'
+                                    : entry.statusUnit === 'PLANNING'
+                                    ? 'bg-sky-500/20 text-sky-300'
                                     : 'bg-rose-500/20 text-rose-400'
                                 }`}
                               >

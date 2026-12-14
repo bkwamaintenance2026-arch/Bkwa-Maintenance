@@ -631,17 +631,21 @@ export function generateMonitoringBreakdownPDF({
   expandedMoIds,
   getLatestUpdate,
   calculateDowntimeFn,
+  getDowntimeForRecordFn,
   getSortedUpdatesFn,
   extractPartsFn,
   draftPartsById,
   signatories,
   currentTimeStr,
+  monitoringMode = 'EXISTING',
+  planningStats,
 }: {
   sortedBreakdowns: BreakdownRecord[];
   stats: { total: number; criticalCount: number; severeCount: number; avgHours: string | number };
   expandedMoIds: Set<string>;
   getLatestUpdate: (b: BreakdownRecord) => BreakdownUpdateEntry | null;
   calculateDowntimeFn: (tanggal: string, jamBreakdown?: string) => { formatted: string };
+  getDowntimeForRecordFn?: (b: BreakdownRecord) => { formatted: string };
   getSortedUpdatesFn: (b: BreakdownRecord) => BreakdownUpdateEntry[];
   extractPartsFn: (b: BreakdownRecord) => Array<{
     no: number;
@@ -662,6 +666,8 @@ export function generateMonitoringBreakdownPDF({
     disetujuiJabatan?: string;
   };
   currentTimeStr: string;
+  monitoringMode?: 'EXISTING' | 'PLANNING';
+  planningStats?: { total: number; scheduledCount: number; unscheduledCount: number };
 }): GeneratedPDFResult {
   const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
   const dateStr = new Date().toISOString().split('T')[0];
@@ -671,6 +677,7 @@ export function generateMonitoringBreakdownPDF({
     month: 'long',
     day: 'numeric',
   });
+  const isPlanningMode = monitoringMode === 'PLANNING';
 
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(15);
@@ -679,7 +686,14 @@ export function generateMonitoringBreakdownPDF({
 
   doc.setFontSize(11);
   doc.setTextColor(...DARK_SLATE);
-  doc.text('LAPORAN MONITORING UNIT BREAKDOWN & REALTIME DOWNTIME ALAT BERAT', 148.5, 19.5, { align: 'center' });
+  doc.text(
+    isPlanningMode
+      ? 'LAPORAN MONITORING PLANNING BACKLOG MAINTENANCE ALAT BERAT'
+      : 'LAPORAN MONITORING UNIT BREAKDOWN & REALTIME DOWNTIME ALAT BERAT',
+    148.5,
+    19.5,
+    { align: 'center' }
+  );
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8);
@@ -690,12 +704,19 @@ export function generateMonitoringBreakdownPDF({
   doc.setDrawColor(30, 41, 59);
   doc.line(14, 27, 283, 27);
 
-  const cards = [
-    { label: 'TOTAL UNIT BD', val: `${stats.total} Unit` },
-    { label: '> 24 JAM', val: `${stats.criticalCount} Unit` },
-    { label: 'KRITIS (> 72 JAM)', val: `${stats.severeCount} Unit` },
-    { label: 'RATA-RATA DOWNTIME', val: `${stats.avgHours} Jam` },
-  ];
+  const cards = isPlanningMode
+    ? [
+        { label: 'TOTAL PLANNING BACKLOG', val: `${planningStats?.total ?? sortedBreakdowns.length} Item` },
+        { label: 'SUDAH DIJADWALKAN', val: `${planningStats?.scheduledCount ?? 0} Item` },
+        { label: 'BELUM DIJADWALKAN', val: `${planningStats?.unscheduledCount ?? 0} Item` },
+        { label: 'DAMPAK DOWNTIME & PA', val: '0 Jam (Non-BD)' },
+      ]
+    : [
+        { label: 'TOTAL UNIT BD', val: `${stats.total} Unit` },
+        { label: '> 24 JAM', val: `${stats.criticalCount} Unit` },
+        { label: 'KRITIS (> 72 JAM)', val: `${stats.severeCount} Unit` },
+        { label: 'RATA-RATA DOWNTIME', val: `${stats.avgHours} Jam` },
+      ];
   cards.forEach((c, idx) => {
     const x = 14 + idx * 68;
     doc.setFillColor(248, 250, 252);
@@ -713,19 +734,30 @@ export function generateMonitoringBreakdownPDF({
 
   const bodyRows: any[] = [];
   sortedBreakdowns.forEach((b, idx) => {
-    const dt = calculateDowntimeFn(b.tanggal, b.jamBreakdown);
+    const dt = getDowntimeForRecordFn
+      ? getDowntimeForRecordFn(b)
+      : calculateDowntimeFn(b.executionStartDate || b.tanggal, b.executionStartTime || b.jamBreakdown);
     const latest = getLatestUpdate(b);
-    const tipe = b.breakdownType === 'SCHEDULE' ? 'SC' : b.breakdownType === 'ACCIDENT' ? 'Acc' : 'Uns';
+    const tipeRaw = (b.breakdownType || 'UNSCHEDULE').toUpperCase().trim();
+    const tipe = tipeRaw === 'SCHEDULE' ? 'SC' : tipeRaw === 'ACCIDENT' ? 'Acc' : tipeRaw === 'BACKLOG' ? 'BL' : 'Uns';
+    const startDateDisplay = isPlanningMode ? b.tanggal : b.executionStartDate || b.tanggal;
+    const startTimeDisplay = isPlanningMode ? b.jamBreakdown || '-' : b.executionStartTime || b.jamBreakdown || '-';
+    const col9Display = isPlanningMode
+      ? b.plannedExecutionDate
+        ? b.plannedExecutionDate
+        : 'Belum Dijadwalkan'
+      : dt.formatted;
+
     bodyRows.push([
       String(idx + 1),
       `${b.noUnit} (${b.namaAlat || '-'})`,
       tipe,
       b.noMaintenanceOrder || b.noNotifikasi,
-      `${b.tanggal} pk ${b.jamBreakdown || '-'}`,
+      `${startDateDisplay} pk ${startTimeDisplay}`,
       `[${b.component || 'Other'}] ${b.detailProblem || '-'}`,
       latest?.detailKerusakan || latest?.detailPekerjaan || b.detailKerusakan || '-',
       [latest?.pic1, latest?.pic2, latest?.pic3].filter(Boolean).join(', ') || '-',
-      dt.formatted,
+      col9Display,
       latest?.statusUnit || b.statusUnit || 'BREAKDOWN',
     ]);
 
@@ -773,7 +805,20 @@ export function generateMonitoringBreakdownPDF({
 
   autoTable(doc, {
     startY: 43,
-    head: [['No', 'Unit Alat', 'Tipe', 'No. MO', 'Mulai Breakdown', 'Komponen & Problem', 'Pekerjaan Terakhir', 'PIC Mekanik', 'Downtime', 'Status']],
+    head: [
+      [
+        'No',
+        'Unit Alat',
+        'Tipe',
+        'No. MO',
+        isPlanningMode ? 'Tgl Temuan' : 'Mulai Breakdown',
+        'Komponen & Problem',
+        'Pekerjaan Terakhir',
+        'PIC Mekanik',
+        isPlanningMode ? 'Rencana Eksekusi' : 'Downtime',
+        'Status',
+      ],
+    ],
     body: bodyRows,
     theme: 'grid',
     headStyles: { fillColor: DARK_SLATE, textColor: [255, 255, 255], fontSize: 7, halign: 'center' },
@@ -783,7 +828,7 @@ export function generateMonitoringBreakdownPDF({
       1: { fontStyle: 'bold', cellWidth: 28 },
       2: { halign: 'center', cellWidth: 11 },
       3: { fontStyle: 'bold', cellWidth: 20 },
-      8: { fontStyle: 'bold', cellWidth: 22 },
+      8: { fontStyle: 'bold', cellWidth: 24 },
       9: { halign: 'center', fontStyle: 'bold', cellWidth: 22 },
     },
     margin: { left: 14, right: 14 },
@@ -817,8 +862,10 @@ export function generateMonitoringBreakdownPDF({
 
   return finalizePdf(
     doc,
-    `Laporan_Monitoring_Breakdown_PT_BKWA_${dateStr}.pdf`,
-    'Monitoring Unit Breakdown & Realtime Downtime'
+    isPlanningMode
+      ? `Laporan_Planning_Backlog_PT_BKWA_${dateStr}.pdf`
+      : `Laporan_Monitoring_Breakdown_PT_BKWA_${dateStr}.pdf`,
+    isPlanningMode ? 'Monitoring Planning Backlog Maintenance' : 'Monitoring Unit Breakdown & Realtime Downtime'
   );
 }
 
@@ -882,6 +929,25 @@ export function generateSingleMoProgressPDF({
   doc.setDrawColor(30, 41, 59);
   doc.line(14, 26, 283, 26);
 
+  const infoBody: string[][] = [
+    ['No. Reff MO', moRef, 'Unit Alat', `${record.noUnit} (${record.namaAlat || '-'})`],
+    [
+      'Tipe & Status',
+      `${record.breakdownType || 'UNSCHEDULE'} • ${record.statusUnit || 'BREAKDOWN'}`,
+      record.statusUnit === 'PLANNING' ? 'Tanggal Temuan' : 'Waktu Breakdown',
+      `${record.executionStartDate || record.tanggal} pk ${record.executionStartTime || record.jamBreakdown || '-'}`,
+    ],
+    ['Komponen & Problem', `[${record.component || 'Other'}] ${record.detailProblem || '-'}`, 'Downtime Berjalan', downtimeFormatted],
+  ];
+  if (record.breakdownType === 'BACKLOG' || record.plannedExecutionDate) {
+    infoBody.push([
+      'Rencana Tgl Eksekusi',
+      record.plannedExecutionDate || 'Belum Dijadwalkan',
+      'Tgl Temuan Backlog',
+      `${record.tanggal} pk ${record.jamBreakdown || '-'}`,
+    ]);
+  }
+
   autoTable(doc, {
     startY: 29,
     theme: 'grid',
@@ -892,11 +958,7 @@ export function generateSingleMoProgressPDF({
       2: { fontStyle: 'bold', cellWidth: 34, fillColor: [248, 250, 252] },
       3: { cellWidth: 'auto' },
     },
-    body: [
-      ['No. Reff MO', moRef, 'Unit Alat', `${record.noUnit} (${record.namaAlat || '-'})`],
-      ['Tipe & Status', `${record.breakdownType || 'UNSCHEDULE'} • ${record.statusUnit || 'BREAKDOWN'}`, 'Waktu Breakdown', `${record.tanggal} pk ${record.jamBreakdown || '-'}`],
-      ['Komponen & Problem', `[${record.component || 'Other'}] ${record.detailProblem || '-'}`, 'Downtime Berjalan', downtimeFormatted],
-    ],
+    body: infoBody,
     margin: { left: 14, right: 14 },
   });
 

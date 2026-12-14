@@ -43,6 +43,7 @@ interface MaintenanceDatabaseViewProps {
       remark?: string;
       partsJasa?: BreakdownPartJasaItem[];
       component?: BreakdownComponentOption | string;
+      plannedExecutionDate?: string;
     }
   ) => { success: boolean; message: string; record?: BreakdownRecord };
   onUpdateHistoryEntry?: (
@@ -99,7 +100,7 @@ export const MaintenanceDatabaseView: React.FC<MaintenanceDatabaseViewProps> = (
     window.setTimeout(() => setSyncNotice(null), 4000);
   };
 
-  // Hitung unit aktif breakdown (semua unit yang belum READY)
+  // Hitung unit aktif breakdown (BD Existing: belum READY dan bukan PLANNING)
   const activeBreakdownCount = React.useMemo(() => {
     return breakdowns.filter((b) => {
       const updates = b.riwayatUpdate;
@@ -110,7 +111,7 @@ export const MaintenanceDatabaseView: React.FC<MaintenanceDatabaseViewProps> = (
           effectiveStatus = sorted[0].statusUnit.toUpperCase().trim();
         }
       }
-      return effectiveStatus !== 'READY';
+      return effectiveStatus !== 'READY' && effectiveStatus !== 'PLANNING';
     }).length;
   }, [breakdowns]);
 

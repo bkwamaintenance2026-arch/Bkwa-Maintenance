@@ -413,7 +413,7 @@ export const BREAKDOWN_PROGRESS_OPTIONS: BreakdownProgressOption[] = [
   'Cuaca Buruk',
 ];
 
-export type BreakdownStatusUnitOption = 'BREAKDOWN' | 'READY' | 'LIMIT OPERASI';
+export type BreakdownStatusUnitOption = 'BREAKDOWN' | 'READY' | 'LIMIT OPERASI' | 'PLANNING';
 
 export const BREAKDOWN_STATUS_UNIT_OPTIONS: BreakdownStatusUnitOption[] = [
   'BREAKDOWN',
@@ -421,12 +421,20 @@ export const BREAKDOWN_STATUS_UNIT_OPTIONS: BreakdownStatusUnitOption[] = [
   'LIMIT OPERASI',
 ];
 
-export type BreakdownTypeOption = 'SCHEDULE' | 'UNSCHEDULE' | 'ACCIDENT';
+export const PLANNING_STATUS_UNIT_OPTIONS: BreakdownStatusUnitOption[] = [
+  'PLANNING',
+  'BREAKDOWN',
+  'LIMIT OPERASI',
+  'READY',
+];
+
+export type BreakdownTypeOption = 'SCHEDULE' | 'UNSCHEDULE' | 'ACCIDENT' | 'BACKLOG';
 
 export const BREAKDOWN_TYPE_OPTIONS: BreakdownTypeOption[] = [
   'SCHEDULE',
   'UNSCHEDULE',
-  'ACCIDENT'
+  'ACCIDENT',
+  'BACKLOG',
 ];
 
 export type PartSatuanOption = 'Pcs' | 'Set' | 'Ltr' | 'Drum' | 'Pail' | 'Mtr' | 'Pack';
@@ -460,6 +468,7 @@ export interface BreakdownUpdateEntry {
   finishJob?: string; // Jam/tanggal selesai (alias kompatibel)
   endDate?: string; // Tanggal selesai pekerjaan (YYYY-MM-DD)
   jamPekerjaan?: string; // Rentang jam kerja (alias teks)
+  plannedExecutionDate?: string; // Opsional: Rencana Tanggal Eksekusi Backlog (YYYY-MM-DD)
   detailKerusakan: string; // Detail kerusakan perbaikan
   detailPekerjaan?: string; // Detail tindakan / perbaikan (alias kompatibel)
   progress: BreakdownProgressOption | string;
@@ -481,7 +490,7 @@ export interface BreakdownRecord {
   endDate?: string; // Tanggal selesai breakdown
   
   // Sub Modul 1 Fields
-  tanggal: string;      // Tanggal Unit mulai Breakdown
+  tanggal: string;      // Tanggal Unit mulai Breakdown / Tanggal Temuan Backlog
   jamBreakdown?: string; // Jam mulai breakdown (format 24 jam HH:mm)
   hm?: string | number; // Hours Meter
   jenis: string;        // JENIS alat berat (dari Modul 1)
@@ -492,8 +501,13 @@ export interface BreakdownRecord {
   pelapor: string;      // PELAPOR (dari DATA Manpower di Modul 2)
   jabatan: string;      // Jabatan (muncul otomatis saat pelapor dipilih)
   component: BreakdownComponentOption | string; // Pilihan component yang rusak
-  breakdownType?: BreakdownTypeOption | string; // SCHEDULE | UNSCHEDULE | ACCIDENT
+  breakdownType?: BreakdownTypeOption | string; // SCHEDULE | UNSCHEDULE | ACCIDENT | BACKLOG
   detailProblem: string; // Detail Problem awal (Text bebas, read-only saat update)
+
+  // Backlog Planning & Execution Tracking
+  plannedExecutionDate?: string; // Opsional: Rencana Tanggal Eksekusi Backlog (YYYY-MM-DD, bisa kosong)
+  executionStartDate?: string;   // Tanggal mulai eksekusi aktual saat Backlog beralih dari PLANNING ke BREAKDOWN
+  executionStartTime?: string;   // Jam mulai eksekusi aktual (HH:mm)
   
   // Sub Modul 2 Fields (Update Breakdown terkini)
   startJob?: string;
@@ -501,7 +515,7 @@ export interface BreakdownRecord {
   jamFinish?: string;   // Jam selesai pekerjaan (format 24 jam HH:mm)
   detailKerusakan?: string;
   progress?: BreakdownProgressOption | string;
-  statusUnit: BreakdownStatusUnitOption | string; // BREAKDOWN | READY | LIMIT OPERASI
+  statusUnit: BreakdownStatusUnitOption | string; // BREAKDOWN | READY | LIMIT OPERASI | PLANNING
   pic1?: string;
   pic2?: string;
   pic3?: string;

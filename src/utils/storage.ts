@@ -1868,17 +1868,24 @@ export function registerBreakdown(
   const today = data.tanggal || now.split('T')[0];
   const currentUser = getCurrentUser();
 
-  // CEK APAKAH UNIT INI MEMILIKI BREAKDOWN AKTIF YANG BELUM READY
+  const isBacklogInput = (data.breakdownType || '').toUpperCase().trim() === 'BACKLOG';
+
+  // CEK APAKAH UNIT INI MEMILIKI BREAKDOWN AKTIF YANG BELUM READY (DAN BUKAN PLANNING BACKLOG)
   // Sesuai SOP: Jika unit masih BREAKDOWN, jangan buat no MO baru, melainkan tetap referensikan No Maintenance Order sebelumnya!
-  // No Maintenance Order baru HANYA di-generate jika unit sebelumnya sudah 'READY'.
+  // Namun untuk input BACKLOG baru, selalu buat MO Planning terpisah tanpa menimpa breakdown aktif atau tertimpa planning lain.
   const norm = (s: string = '') => s.toLowerCase().replace(/[\s\-_]/g, '').trim();
   const targetNorm = norm(data.noUnit);
-  const existingActive = records.find(
-    (r) =>
-      Boolean(r.noUnit) &&
-      (norm(r.noUnit) === targetNorm || r.noUnit.toLowerCase().trim() === data.noUnit.toLowerCase().trim()) &&
-      (r.statusUnit || 'BREAKDOWN').toUpperCase().trim() !== 'READY'
-  );
+  const existingActive = isBacklogInput
+    ? undefined
+    : records.find((r) => {
+        const st = (r.statusUnit || 'BREAKDOWN').toUpperCase().trim();
+        return (
+          Boolean(r.noUnit) &&
+          (norm(r.noUnit) === targetNorm || r.noUnit.toLowerCase().trim() === data.noUnit.toLowerCase().trim()) &&
+          st !== 'READY' &&
+          st !== 'PLANNING'
+        );
+      });
 
   if (existingActive) {
     const mo = existingActive.noMaintenanceOrder || existingActive.noNotifikasi;
@@ -1911,7 +1918,8 @@ export function registerBreakdown(
     if (newStatus === 'READY' || newStatus === 'LIMIT OPERASI') {
       if (!completedAt) {
         completedAt = now;
-        const startMs = new Date(existingActive.tanggal).getTime();
+        const effectiveStartStr = existingActive.executionStartDate || existingActive.tanggal;
+        const startMs = new Date(effectiveStartStr).getTime();
         const endMs = new Date(now).getTime();
         const diffHours = Math.max(1, Math.round((endMs - startMs) / (1000 * 60 * 60)));
         downtimeHours = diffHours;
@@ -1957,10 +1965,14 @@ export function registerBreakdown(
     };
   }
 
-  // JIKA UNIT BELUM ADA DI DAFTAR BREAKDOWN ATAU STATUS SEBELUMNYA SUDAH 'READY':
+  // JIKA UNIT BELUM ADA DI DAFTAR BREAKDOWN, STATUS SEBELUMNYA SUDAH 'READY', ATAU INPUT 'BACKLOG':
   // GENERATE NO MAINTENANCE ORDER BARU
   const noMaintenanceOrder = generateNextNotificationNumber(today);
   const noNotifikasi = noMaintenanceOrder;
+  const resolvedInitialStatus = isBacklogInput
+    ? (data.statusUnit || 'PLANNING')
+    : (data.statusUnit || 'BREAKDOWN');
+  const cleanedPlannedDate = data.plannedExecutionDate ? data.plannedExecutionDate.trim() : '';
 
   const initialUpdateEntry: BreakdownUpdateEntry = {
     id: `upd-${Date.now()}`,
@@ -1968,10 +1980,11 @@ export function registerBreakdown(
     startJob: today,
     jamStart: data.jamBreakdown || '08:00',
     jamFinish: '',
-    detailKerusakan: data.detailProblem || 'Laporan Awal Kerusakan',
-    detailPekerjaan: data.detailProblem || 'Laporan Awal Kerusakan',
+    plannedExecutionDate: isBacklogInput ? cleanedPlannedDate : undefined,
+    detailKerusakan: data.detailProblem || (isBacklogInput ? 'Temuan Backlog Awal' : 'Laporan Awal Kerusakan'),
+    detailPekerjaan: data.detailProblem || (isBacklogInput ? 'Temuan Backlog Awal' : 'Laporan Awal Kerusakan'),
     progress: data.progress || 'On Progress',
-    statusUnit: data.statusUnit || 'BREAKDOWN',
+    statusUnit: resolvedInitialStatus,
     pic1: data.pic1 || '',
     pic2: data.pic2 || '',
     pic3: data.pic3 || '',
@@ -1987,7 +2000,8 @@ export function registerBreakdown(
     noNotifikasi,
     noMaintenanceOrder,
     namaAlat: data.namaAlat || data.noLama,
-    statusUnit: data.statusUnit || 'BREAKDOWN',
+    statusUnit: resolvedInitialStatus,
+    plannedExecutionDate: isBacklogInput ? cleanedPlannedDate : data.plannedExecutionDate,
     riwayatUpdate: [initialUpdateEntry],
     createdAt: now,
     updatedAt: now,
@@ -2001,13 +2015,17 @@ export function registerBreakdown(
 
   logActivity({
     aksi: 'REGISTRASI',
-    keterangan: `Input Breakdown Baru No: ${noNotifikasi} (MO: ${noMaintenanceOrder}) - Unit ${newRecord.noUnit} (${newRecord.component}: ${newRecord.detailProblem})`,
+    keterangan: isBacklogInput
+      ? `Input Planning Backlog Baru No: ${noNotifikasi} (MO: ${noMaintenanceOrder}) - Unit ${newRecord.noUnit} (${newRecord.component}: ${newRecord.detailProblem})`
+      : `Input Breakdown Baru No: ${noNotifikasi} (MO: ${noMaintenanceOrder}) - Unit ${newRecord.noUnit} (${newRecord.component}: ${newRecord.detailProblem})`,
     detailUnit: newRecord.noUnit,
   });
 
   return {
     success: true,
-    message: `Laporan Breakdown baru berhasil disimpan! No Maintenance Order: ${noMaintenanceOrder}`,
+    message: isBacklogInput
+      ? `Planning Backlog baru berhasil disimpan! No Maintenance Order: ${noMaintenanceOrder}`
+      : `Laporan Breakdown baru berhasil disimpan! No Maintenance Order: ${noMaintenanceOrder}`,
     record: newRecord,
   };
 }
@@ -2019,6 +2037,7 @@ export function updateBreakdownActivity(
     jamStart?: string;
     jamFinish?: string;
     endDate?: string;
+    plannedExecutionDate?: string;
     detailKerusakan?: string;
     progress?: BreakdownProgressOption | string;
     statusUnit?: BreakdownStatusUnitOption | string;
@@ -2045,21 +2064,52 @@ export function updateBreakdownActivity(
   const today = updateData.startJob || now.split('T')[0];
 
   const target = records[index];
-  const newStatus = updateData.statusUnit || target.statusUnit;
+  const prevStatus = (target.statusUnit || 'BREAKDOWN').toUpperCase().trim();
+  const newStatus = (updateData.statusUnit || target.statusUnit || 'BREAKDOWN').toUpperCase().trim();
 
-  // Hitung downtime hours jika unit selesai (READY / LIMIT OPERASI)
+  // Catat tanggal & jam mulai eksekusi aktual ketika Backlog berpindah dari PLANNING -> BREAKDOWN / LIMIT OPERASI / READY
+  let executionStartDate = target.executionStartDate;
+  let executionStartTime = target.executionStartTime;
+  const wasPlanning = prevStatus === 'PLANNING';
+  if (wasPlanning && newStatus !== 'PLANNING') {
+    executionStartDate = executionStartDate || updateData.startJob || today;
+    executionStartTime = executionStartTime || updateData.jamStart || '08:00';
+  }
+
+  // Hitung downtime hours jika unit selesai (READY / LIMIT OPERASI) — jangan hitung jika status masih PLANNING
   let downtimeHours = target.downtimeHours;
   let completedAt = target.completedAt;
 
-  if (newStatus === 'READY' || newStatus === 'LIMIT OPERASI') {
+  if (newStatus === 'PLANNING') {
+    completedAt = undefined;
+    downtimeHours = undefined;
+  } else if (newStatus === 'READY' || newStatus === 'LIMIT OPERASI') {
     if (!completedAt) {
       completedAt = now;
-      const startMs = new Date(target.tanggal).getTime();
-      const endMs = new Date(now).getTime();
-      const diffHours = Math.max(1, Math.round((endMs - startMs) / (1000 * 60 * 60)));
-      downtimeHours = diffHours;
+      const effectiveStartDate = executionStartDate || (wasPlanning ? today : target.tanggal) || today;
+      const effectiveStartTime = executionStartTime || (wasPlanning ? (updateData.jamStart || '08:00') : (target.jamBreakdown || '07:00'));
+      const startMs = Date.parse(`${effectiveStartDate}T${effectiveStartTime}`);
+      const endDateStr = updateData.endDate || today;
+      const endMs = updateData.jamFinish
+        ? Date.parse(`${endDateStr}T${updateData.jamFinish}`)
+        : new Date(now).getTime();
+      if (!isNaN(startMs) && !isNaN(endMs)) {
+        const diffHours = Math.max(1, Math.round((endMs - startMs) / (1000 * 60 * 60)));
+        downtimeHours = diffHours;
+      } else {
+        const fallbackStartMs = new Date(effectiveStartDate).getTime();
+        const fallbackEndMs = new Date(now).getTime();
+        downtimeHours = Math.max(1, Math.round((fallbackEndMs - fallbackStartMs) / (1000 * 60 * 60)));
+      }
     }
+  } else {
+    completedAt = undefined;
   }
+
+  const nextPlannedDate =
+    updateData.plannedExecutionDate !== undefined
+      ? updateData.plannedExecutionDate.trim()
+      : target.plannedExecutionDate;
 
   const newEntry: BreakdownUpdateEntry = {
     id: `upd-${Date.now()}-${Math.random().toString(36).substr(2, 4)}`,
@@ -2069,6 +2119,7 @@ export function updateBreakdownActivity(
     jamFinish: updateData.jamFinish || target.jamFinish || '',
     finishJob: updateData.endDate || today,
     endDate: updateData.endDate || today,
+    plannedExecutionDate: nextPlannedDate,
     detailKerusakan: updateData.detailKerusakan || target.detailKerusakan || target.detailProblem || '',
     detailPekerjaan: updateData.detailKerusakan || target.detailKerusakan || target.detailProblem || '',
     progress: updateData.progress || target.progress || 'On Progress',
@@ -2088,6 +2139,9 @@ export function updateBreakdownActivity(
     jamStart: updateData.jamStart !== undefined ? updateData.jamStart : target.jamStart,
     jamFinish: updateData.jamFinish !== undefined ? updateData.jamFinish : target.jamFinish,
     endDate: updateData.endDate || target.endDate,
+    plannedExecutionDate: nextPlannedDate,
+    executionStartDate,
+    executionStartTime,
     detailKerusakan: updateData.detailKerusakan || target.detailKerusakan,
     component: updateData.component !== undefined ? (updateData.component as BreakdownComponentOption) : target.component,
     progress: updateData.progress || target.progress,
@@ -2113,6 +2167,7 @@ export function updateBreakdownActivity(
   syncBreakdownPartsToSupplyTrackings(records);
 
   const isCompletedOrReady = newStatus === 'READY' || newStatus === 'LIMIT OPERASI';
+  const startedFromPlanning = wasPlanning && newStatus === 'BREAKDOWN';
 
   logActivity({
     aksi: 'UPDATE',
@@ -2122,8 +2177,12 @@ export function updateBreakdownActivity(
 
   return {
     success: true,
-    message: isCompletedOrReady
+    message: startedFromPlanning
+      ? `Eksekusi Backlog ${target.noUnit} dimulai! Unit dipindahkan ke BD Existing dan perhitungan Downtime aktif.`
+      : isCompletedOrReady
       ? `Update berhasil! Unit ${target.noUnit} berstatus ${newStatus} dan kini dipindahkan dari daftar unit yang sedang breakdown.`
+      : newStatus === 'PLANNING'
+      ? `Update rencana Planning Backlog ${target.noUnit} (No: ${target.noNotifikasi}) berhasil disimpan!`
       : `Update data breakdown unit ${target.noUnit} (No: ${target.noNotifikasi}) berhasil disimpan!`,
     record: updatedRecord,
   };
@@ -2136,7 +2195,9 @@ export function updateBreakdownActivity(
 export function updateBreakdownHistoryEntry(
   breakdownId: string,
   entryIndexOrId: number | string,
-  updatedEntry: Partial<BreakdownUpdateEntry>
+  updatedEntry: Partial<BreakdownUpdateEntry> & {
+    component?: BreakdownComponentOption | string;
+  }
 ): {
   success: boolean;
   message: string;
@@ -2183,15 +2244,24 @@ export function updateBreakdownHistoryEntry(
   const now = new Date().toISOString();
   let downtimeHours = record.downtimeHours;
   let completedAt = record.completedAt;
+  let executionStartDate = record.executionStartDate;
+  let executionStartTime = record.executionStartTime;
   const nextStatus = (isLatest ? (mergedEntry.statusUnit || record.statusUnit) : record.statusUnit) as BreakdownStatusUnitOption;
 
   if (isLatest) {
-    if (nextStatus === 'READY' || nextStatus === 'LIMIT OPERASI') {
+    if (nextStatus === 'PLANNING') {
+      completedAt = undefined;
+      downtimeHours = undefined;
+    } else if (nextStatus === 'READY' || nextStatus === 'LIMIT OPERASI') {
+      if (record.statusUnit === 'PLANNING' && !executionStartDate) {
+        executionStartDate = mergedEntry.startJob || mergedEntry.tanggal || now.split('T')[0];
+        executionStartTime = mergedEntry.jamStart || '08:00';
+      }
       const endDateStr = mergedEntry.endDate || mergedEntry.finishJob || mergedEntry.tanggal || now.split('T')[0];
       const endTimeStr = mergedEntry.jamFinish || '17:00';
       completedAt = completedAt || `${endDateStr}T${endTimeStr}:00`;
-      const startDateStr = record.tanggal || now.split('T')[0];
-      const startTimeStr = record.jamBreakdown || '08:00';
+      const startDateStr = executionStartDate || record.tanggal || now.split('T')[0];
+      const startTimeStr = executionStartTime || record.jamBreakdown || '08:00';
       const startMs = Date.parse(`${startDateStr}T${startTimeStr}`);
       const endMs = Date.parse(`${endDateStr}T${endTimeStr}`);
       if (!isNaN(startMs) && !isNaN(endMs)) {
@@ -2200,6 +2270,10 @@ export function updateBreakdownHistoryEntry(
         downtimeHours = 1;
       }
     } else {
+      if (record.statusUnit === 'PLANNING' && !executionStartDate) {
+        executionStartDate = mergedEntry.startJob || mergedEntry.tanggal || now.split('T')[0];
+        executionStartTime = mergedEntry.jamStart || '08:00';
+      }
       completedAt = undefined;
     }
   }
@@ -2214,6 +2288,12 @@ export function updateBreakdownHistoryEntry(
           jamStart: mergedEntry.jamStart !== undefined ? mergedEntry.jamStart : record.jamStart,
           endDate: mergedEntry.endDate || mergedEntry.finishJob || record.endDate,
           jamFinish: mergedEntry.jamFinish !== undefined ? mergedEntry.jamFinish : record.jamFinish,
+          plannedExecutionDate:
+            mergedEntry.plannedExecutionDate !== undefined
+              ? mergedEntry.plannedExecutionDate
+              : record.plannedExecutionDate,
+          executionStartDate,
+          executionStartTime,
           statusUnit: nextStatus,
           progress: (mergedEntry.progress as any) || record.progress,
           pic1: mergedEntry.pic1 !== undefined ? mergedEntry.pic1 : record.pic1,

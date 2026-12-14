@@ -823,7 +823,11 @@ export const PartRequirementModal: React.FC<PartRequirementModalProps> = ({
                             {item.satuan || 'Pcs'}
                           </td>
                           <td className="py-2 px-3 text-stone-600 text-[11px]">
-                            {breakdown.statusUnit === 'READY' ? 'Sudah Terpasang' : 'Dibutuhkan Segera (Urgent)'}
+                            {breakdown.statusUnit === 'READY'
+                              ? 'Sudah Terpasang'
+                              : breakdown.statusUnit === 'PLANNING'
+                              ? 'Perencanaan (Planning Backlog)'
+                              : 'Dibutuhkan Segera (Urgent)'}
                           </td>
                         </tr>
                       ))

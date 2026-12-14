@@ -371,6 +371,7 @@ export default function App() {
       jamStart?: string;
       jamFinish?: string;
       endDate?: string;
+      plannedExecutionDate?: string;
       detailKerusakan?: string;
       progress?: import('./types').BreakdownProgressOption | string;
       statusUnit?: import('./types').BreakdownStatusUnitOption | string;
@@ -753,7 +754,10 @@ export default function App() {
         currentUser={currentUser}
         totalAssetCount={units.length}
         totalManpowerCount={manpowerList.length}
-        totalBreakdownCount={breakdowns.filter((b) => b.statusUnit !== 'COMPLETED').length}
+        totalBreakdownCount={breakdowns.filter((b) => {
+          const st = (b.statusUnit || 'BREAKDOWN').toUpperCase().trim();
+          return st !== 'COMPLETED' && st !== 'READY' && st !== 'PLANNING';
+        }).length}
         totalP2HCount={p2hRecords.length}
       />
 

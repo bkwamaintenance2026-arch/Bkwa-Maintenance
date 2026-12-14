@@ -86,10 +86,13 @@ export const UpdateBreakdownSubView: React.FC<UpdateBreakdownSubViewProps> = ({
   // Opsi toggle tampilkan arsip unit yang sudah READY
   const [showAllHistory, setShowAllHistory] = useState<boolean>(false);
 
-  // Filter unit yang masih active breakdown (status selain READY), diurutkan terbaru
+  // Filter unit yang masih active breakdown (status selain READY dan bukan PLANNING), diurutkan terbaru
   const activeExistingBreakdowns = useMemo(() => {
     return breakdowns
-      .filter((b) => (b.statusUnit || 'BREAKDOWN').toUpperCase().trim() !== 'READY')
+      .filter((b) => {
+        const st = (b.statusUnit || 'BREAKDOWN').toUpperCase().trim();
+        return st !== 'READY' && st !== 'PLANNING';
+      })
       .sort((a, b) => {
         const dateA = a.updatedAt || a.createdAt || a.tanggal || '';
         const dateB = b.updatedAt || b.createdAt || b.tanggal || '';

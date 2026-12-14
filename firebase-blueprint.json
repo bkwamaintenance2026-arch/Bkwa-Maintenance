@@ -59,7 +59,7 @@
     },
     "BreakdownRecord": {
       "title": "BreakdownRecord",
-      "description": "Laporan breakdown unit dan history perbaikan",
+      "description": "Laporan breakdown unit, planning backlog, dan history perbaikan",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
@@ -68,6 +68,10 @@
         "unitNomor": { "type": "string", "maxLength": 100 },
         "tanggalMasuk": { "type": "string", "maxLength": 50 },
         "tanggalSelesai": { "type": "string", "maxLength": 50 },
+        "breakdownType": { "type": "string", "enum": ["SCHEDULE", "UNSCHEDULE", "ACCIDENT", "BACKLOG"] },
+        "plannedExecutionDate": { "type": "string", "maxLength": 50 },
+        "executionStartDate": { "type": "string", "maxLength": 50 },
+        "executionStartTime": { "type": "string", "maxLength": 10 },
         "statusProgress": { "type": "string", "maxLength": 100 },
         "statusUnit": { "type": "string", "maxLength": 100 },
         "lokasi": { "type": "string", "maxLength": 100 },

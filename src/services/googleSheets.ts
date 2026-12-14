@@ -587,7 +587,7 @@ export async function syncAllDataToGoogleSheets(
   // 2. Siapkan data tiap sheet
   const readyUnits = data.units.filter(u => u.status === 'OPERASI' || u.status === 'STANDBY').length;
   const breakdownUnits = data.units.filter(u => u.status === 'BREAKDOWN' || u.status === 'MAINTENANCE').length;
-  const activeBreakdowns = data.breakdowns.filter(b => b.statusUnit !== 'READY').length;
+  const activeBreakdowns = data.breakdowns.filter(b => b.statusUnit !== 'READY' && b.statusUnit !== 'PLANNING').length;
   const totalFuelDist = data.fuelDistributions.reduce((acc, f) => acc + (f.qty || 0), 0);
   const p2hList = data.p2hRecords || [];
 

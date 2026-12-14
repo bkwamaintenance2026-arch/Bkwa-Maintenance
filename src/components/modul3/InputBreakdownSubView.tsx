@@ -34,7 +34,8 @@ import {
   Trash2,
   Search,
   History,
-  Sparkles
+  Sparkles,
+  Lock
 } from 'lucide-react';
 import { isDeveloper, canUserInsertModule, canUserEditModule, canUserDeleteModule } from '../../utils/storage';
 
@@ -97,6 +98,7 @@ export const InputBreakdownSubView: React.FC<InputBreakdownSubViewProps> = ({
     jabatan: '',
     component: '' as BreakdownComponentOption | '',
     breakdownType: 'UNSCHEDULE' as BreakdownTypeOption,
+    plannedExecutionDate: '',
     detailProblem: '',
     statusUnit: 'BREAKDOWN' as BreakdownStatusUnitOption,
     progress: 'On Progress' as BreakdownProgressOption,
@@ -122,21 +124,34 @@ export const InputBreakdownSubView: React.FC<InputBreakdownSubViewProps> = ({
   // Modal Konfirmasi Hapus Breakdown
   const [deleteConfirmTarget, setDeleteConfirmTarget] = useState<BreakdownRecord | null>(null);
 
-  // Tab filter tampilan tabel di bawah: ACTIVE (sedang breakdown) vs ALL (semua riwayat)
-  const [tableFilterTab, setTableFilterTab] = useState<'ACTIVE' | 'ALL'>('ACTIVE');
+  // Tab filter tampilan tabel di bawah: ACTIVE (BD Existing), PLANNING (Planning Backlog), ALL (Semua Riwayat)
+  const [tableFilterTab, setTableFilterTab] = useState<'ACTIVE' | 'PLANNING' | 'ALL'>('ACTIVE');
   // State pencarian tabel hasil input breakdown
   const [searchQuery, setSearchQuery] = useState<string>('');
   // State ID record yang baru saja diinput/diupdate agar langsung di-highlight
   const [lastSavedId, setLastSavedId] = useState<string | null>(null);
 
-  // Filter unit yang berstatus aktif breakdown (belum READY)
+  // Filter unit yang berstatus BD Existing (belum READY dan bukan PLANNING)
   const activeBreakdownRecords = useMemo(() => {
+    return breakdowns.filter((b) => {
+      const st = (b.statusUnit || 'BREAKDOWN').toUpperCase().trim();
+      return st !== 'READY' && st !== 'PLANNING';
+    });
+  }, [breakdowns]);
+
+  // Filter record Planning Backlog (statusUnit === 'PLANNING')
+  const planningBacklogRecords = useMemo(() => {
     return breakdowns.filter(
-      (b) => (b.statusUnit || 'BREAKDOWN').toUpperCase().trim() !== 'READY'
+      (b) => (b.statusUnit || 'BREAKDOWN').toUpperCase().trim() === 'PLANNING'
     );
   }, [breakdowns]);
 
-  const rawDisplayedRecords = tableFilterTab === 'ACTIVE' ? activeBreakdownRecords : breakdowns;
+  const rawDisplayedRecords =
+    tableFilterTab === 'ACTIVE'
+      ? activeBreakdownRecords
+      : tableFilterTab === 'PLANNING'
+      ? planningBacklogRecords
+      : breakdowns;
 
   // Filter berdasarkan kata kunci pencarian
   const displayedBreakdownRecords = useMemo(() => {
@@ -177,16 +192,21 @@ export const InputBreakdownSubView: React.FC<InputBreakdownSubViewProps> = ({
     });
   }, [displayedBreakdownRecords, lastSavedId]);
 
-  // Cek apakah unit terpilih saat ini sedang aktif breakdown (status belum READY)
+  // Cek apakah unit terpilih saat ini sedang aktif breakdown (status belum READY dan bukan PLANNING)
+  const isBacklogType = formData.breakdownType === 'BACKLOG';
   const norm = (s: string = '') => s.toLowerCase().replace(/[\s\-_]/g, '').trim();
   const activeBreakdownForSelectedUnit = formData.noUnit
-    ? breakdowns.find(
-        (b) =>
+    ? breakdowns.find((b) => {
+        const st = (b.statusUnit || 'BREAKDOWN').toUpperCase().trim();
+        return (
           Boolean(b.noUnit) &&
           (norm(b.noUnit) === norm(formData.noUnit) || b.noUnit.toLowerCase().trim() === formData.noUnit.toLowerCase().trim()) &&
-          (b.statusUnit || 'BREAKDOWN').toUpperCase().trim() !== 'READY'
-      )
+          st !== 'READY' &&
+          st !== 'PLANNING'
+        );
+      })
     : undefined;
+  const isAppendingToExistingBD = Boolean(activeBreakdownForSelectedUnit) && !isBacklogType;
 
   // Filter daftar unit berdasarkan "JENIS" yang dipilih
   const filteredUnitsByJenis = formData.jenis
@@ -206,12 +226,15 @@ export const InputBreakdownSubView: React.FC<InputBreakdownSubViewProps> = ({
   // Handler saat NO UNIT dipilih (Reff Modul 1: CN New)
   const handleSelectNoUnit = (cn: string) => {
     const selectedAsset = units.find((u) => u.cnNew.toLowerCase().trim() === cn.toLowerCase().trim());
-    const existingActive = breakdowns.find(
-      (b) =>
+    const existingActive = breakdowns.find((b) => {
+      const st = (b.statusUnit || 'BREAKDOWN').toUpperCase().trim();
+      return (
         Boolean(b.noUnit) &&
         (norm(b.noUnit) === norm(cn) || b.noUnit.toLowerCase().trim() === cn.toLowerCase().trim()) &&
-        (b.statusUnit || 'BREAKDOWN').toUpperCase().trim() !== 'READY'
-    );
+        st !== 'READY' &&
+        st !== 'PLANNING'
+      );
+    });
 
     setFormData((prev) => ({
       ...prev,
@@ -219,8 +242,14 @@ export const InputBreakdownSubView: React.FC<InputBreakdownSubViewProps> = ({
       jenis: prev.jenis || selectedAsset?.jenis || existingActive?.jenis || '',
       // NO LAMA ganti reff NAMA ALAT dari Modul 1
       noLama: selectedAsset ? selectedAsset.namaAlat : (existingActive?.namaAlat || existingActive?.noLama || ''),
-      component: existingActive ? (existingActive.component as BreakdownComponentOption) : prev.component,
-      statusUnit: (existingActive?.statusUnit as BreakdownStatusUnitOption) || 'BREAKDOWN',
+      component: prev.breakdownType === 'BACKLOG'
+        ? prev.component
+        : existingActive
+        ? (existingActive.component as BreakdownComponentOption)
+        : prev.component,
+      statusUnit: prev.breakdownType === 'BACKLOG'
+        ? 'PLANNING'
+        : ((existingActive?.statusUnit as BreakdownStatusUnitOption) || 'BREAKDOWN'),
       progress: (existingActive?.progress as BreakdownProgressOption) || 'On Progress',
     }));
   };
@@ -252,6 +281,7 @@ export const InputBreakdownSubView: React.FC<InputBreakdownSubViewProps> = ({
       jabatan: '',
       component: '',
       breakdownType: 'UNSCHEDULE',
+      plannedExecutionDate: '',
       detailProblem: '',
       statusUnit: 'BREAKDOWN',
       progress: 'On Progress',
@@ -291,8 +321,9 @@ export const InputBreakdownSubView: React.FC<InputBreakdownSubViewProps> = ({
       jabatan: formData.jabatan.trim() || 'OPERATOR',
       component: formData.component || 'Other',
       breakdownType: formData.breakdownType || 'UNSCHEDULE',
+      plannedExecutionDate: isBacklogType ? (formData.plannedExecutionDate || '') : undefined,
       detailProblem: formData.detailProblem.trim(),
-      statusUnit: formData.statusUnit || 'BREAKDOWN',
+      statusUnit: isBacklogType ? 'PLANNING' : (formData.statusUnit || 'BREAKDOWN'),
       progress: formData.progress || 'On Progress',
       startJob: formData.tanggal || new Date().toISOString().split('T')[0],
     };
@@ -305,8 +336,9 @@ export const InputBreakdownSubView: React.FC<InputBreakdownSubViewProps> = ({
         noNotifikasi: res.record.noMaintenanceOrder || res.record.noNotifikasi,
       });
       setLastSavedId(res.record.id);
-      // Jika statusnya READY dan sedang di tab ACTIVE, otomatis pindah ke tab ALL agar record tetap terlihat
-      if (res.record.statusUnit === 'READY') {
+      if (res.record.statusUnit === 'PLANNING') {
+        setTableFilterTab('PLANNING');
+      } else if (res.record.statusUnit === 'READY') {
         setTableFilterTab('ALL');
       }
       handleResetForm();
@@ -566,9 +598,10 @@ export const InputBreakdownSubView: React.FC<InputBreakdownSubViewProps> = ({
                 >
                   <option value="">-- Pilih No Unit (CN New Modul 1) --</option>
                   {filteredUnitsByJenis.map((u, uIdx) => {
-                    const isBD = breakdowns.some(
-                      (b) => b.noUnit.toLowerCase().trim() === u.cnNew.toLowerCase().trim() && b.statusUnit !== 'READY'
-                    );
+                    const isBD = breakdowns.some((b) => {
+                      const st = (b.statusUnit || 'BREAKDOWN').toUpperCase().trim();
+                      return b.noUnit.toLowerCase().trim() === u.cnNew.toLowerCase().trim() && st !== 'READY' && st !== 'PLANNING';
+                    });
                     return (
                       <option key={`${u.id}_${uIdx}`} value={u.cnNew}>
                         {u.cnNew} - {u.namaAlat} ({u.jenis}) {isBD ? '⚠️ [SEDANG BREAKDOWN]' : ''}
@@ -579,7 +612,7 @@ export const InputBreakdownSubView: React.FC<InputBreakdownSubViewProps> = ({
                 <p className="text-[10px] text-stone-500 mt-1">Daftar CN New teregistrasi di Modul 1</p>
 
                 {/* Banner Deteksi Unit Sedang Breakdown */}
-                {activeBreakdownForSelectedUnit && (
+                {isAppendingToExistingBD && activeBreakdownForSelectedUnit && (
                   <div className="mt-3 p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 animate-fade-in">
                     <div className="flex items-start justify-between gap-3">
                       <div className="flex items-start gap-2.5">
@@ -601,7 +634,7 @@ export const InputBreakdownSubView: React.FC<InputBreakdownSubViewProps> = ({
                             Pembaruan pekerjaan pada hari berikutnya ini otomatis <strong>tetap mereferensikan Maintenance Order {activeBreakdownForSelectedUnit.noMaintenanceOrder || activeBreakdownForSelectedUnit.noNotifikasi}</strong>.
                           </p>
                           <p className="text-[10px] text-amber-400/90 mt-1 font-mono">
-                            ✓ No. Maintenance Order baru HANYA akan dibuat jika status unit sebelumnya sudah dinyatakan 'READY'.
+                            ✓ No. Maintenance Order baru HANYA akan dibuat jika status unit sebelumnya sudah dinyatakan 'READY' atau memilih tipe Backlog.
                           </p>
                         </div>
                       </div>
@@ -719,50 +752,98 @@ export const InputBreakdownSubView: React.FC<InputBreakdownSubViewProps> = ({
             <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-amber-400 flex items-center gap-2 mb-3">
               <Cpu className="w-4 h-4" />
               <span>
-                {activeBreakdownForSelectedUnit
+                {isAppendingToExistingBD && activeBreakdownForSelectedUnit
                   ? `3. Pembaruan Pekerjaan & Status Unit (Reff MO: ${activeBreakdownForSelectedUnit.noMaintenanceOrder || activeBreakdownForSelectedUnit.noNotifikasi})`
                   : '3. Klasifikasi Kerusakan & Detail Problem Awal'}
               </span>
             </h3>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-              {/* Breakdown Type: SCHEDULE, UNSCHEDULE, ACCIDENT */}
+              {/* Breakdown Type: SCHEDULE, UNSCHEDULE, ACCIDENT, BACKLOG */}
               <div>
                 <label className="block text-[11px] font-mono font-bold uppercase tracking-wider text-amber-400 mb-1 flex items-center justify-between">
                   <span>Breakdown Type <span className="text-rose-400">*</span></span>
                   <span className="text-[10px] text-stone-400 font-normal">Klasifikasi</span>
                 </label>
-                <div className="grid grid-cols-3 gap-1.5 p-1 bg-stone-950/80 border border-stone-700/80 rounded-xl">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 bg-stone-950/80 border border-stone-700/80 rounded-xl">
                   {BREAKDOWN_TYPE_OPTIONS.map((type) => {
                     const isSelected = (formData.breakdownType || 'UNSCHEDULE') === type;
+                    const shortCode =
+                      type === 'SCHEDULE' ? 'SC' : type === 'ACCIDENT' ? 'Acc' : type === 'BACKLOG' ? 'BL' : 'Uns';
+                    const fullText =
+                      type === 'UNSCHEDULE'
+                        ? 'Unschedule'
+                        : type === 'SCHEDULE'
+                        ? 'Schedule'
+                        : type === 'BACKLOG'
+                        ? 'Backlog'
+                        : 'Accident';
                     return (
                       <button
                         key={type}
                         type="button"
-                        onClick={() => setFormData({ ...formData, breakdownType: type })}
+                        onClick={() =>
+                          setFormData({
+                            ...formData,
+                            breakdownType: type,
+                            statusUnit: type === 'BACKLOG' ? 'PLANNING' : (activeBreakdownForSelectedUnit?.statusUnit as BreakdownStatusUnitOption) || 'BREAKDOWN',
+                          })
+                        }
                         className={`py-2 px-1 text-center rounded-lg text-[11px] font-mono font-bold transition cursor-pointer flex flex-col items-center justify-center ${
                           isSelected
                             ? type === 'UNSCHEDULE'
                               ? 'bg-amber-500 text-stone-950 shadow-md font-black'
                               : type === 'SCHEDULE'
                               ? 'bg-blue-600 text-white shadow-md font-black'
+                              : type === 'BACKLOG'
+                              ? 'bg-sky-500 text-stone-950 shadow-md font-black'
                               : 'bg-rose-600 text-white shadow-md font-black'
                             : 'text-stone-400 hover:text-stone-200 hover:bg-stone-800'
                         }`}
                       >
-                        <span>{type === 'SCHEDULE' ? 'SC' : type === 'ACCIDENT' ? 'Acc' : 'Uns'}</span>
-                        <span className="text-[9px] font-normal opacity-80">
-                          {type === 'UNSCHEDULE' ? 'Unschedule' : type === 'SCHEDULE' ? 'Schedule' : 'Accident'}
-                        </span>
+                        <span>{shortCode}</span>
+                        <span className="text-[9px] font-normal opacity-80">{fullText}</span>
                       </button>
                     );
                   })}
                 </div>
-                <p className="text-[10px] text-stone-500 mt-1">Default: UNSCHEDULE (Pilihan: SC, Uns, Acc)</p>
+                <p className="text-[10px] text-stone-500 mt-1">
+                  Default: UNSCHEDULE (Pilihan: SC, Uns, Acc, BL / Backlog)
+                </p>
               </div>
 
-              {/* Jika unit sedang breakdown, tampilkan pilihan Status Unit & Progress */}
-              {activeBreakdownForSelectedUnit && (
+              {/* Jika tipe BACKLOG dipilih, tampilkan kolom opsional Rencana Tanggal Eksekusi */}
+              {isBacklogType && (
+                <div>
+                  <label className="block text-[11px] font-mono font-bold uppercase tracking-wider text-sky-400 mb-1 flex items-center justify-between">
+                    <span>Rencana Tgl Eksekusi (Opsional)</span>
+                    {formData.plannedExecutionDate && (
+                      <button
+                        type="button"
+                        onClick={() => setFormData({ ...formData, plannedExecutionDate: '' })}
+                        className="text-[10px] text-stone-400 hover:text-rose-400 font-normal cursor-pointer"
+                      >
+                        Kosongkan
+                      </button>
+                    )}
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="field-breakdown-planned-date"
+                      type="date"
+                      value={formData.plannedExecutionDate}
+                      onChange={(e) => setFormData({ ...formData, plannedExecutionDate: e.target.value })}
+                      className="w-full bg-stone-800/90 border border-sky-500/40 rounded-xl px-3 py-2.5 text-xs text-stone-100 font-mono focus:outline-none focus:ring-2 focus:ring-sky-500"
+                    />
+                  </div>
+                  <p className="text-[10px] text-sky-300/80 mt-1">
+                    Boleh dikosongkan. Masuk ke Dashboard Maintenance → Planning Backlog (0j Downtime sebelum eksekusi).
+                  </p>
+                </div>
+              )}
+
+              {/* Jika unit sedang breakdown (bukan Backlog), tampilkan pilihan Status Unit & Progress */}
+              {isAppendingToExistingBD && activeBreakdownForSelectedUnit && (
                 <>
                   <div>
                     <label className="block text-[11px] font-mono font-bold uppercase tracking-wider text-amber-400 mb-1">
@@ -809,14 +890,16 @@ export const InputBreakdownSubView: React.FC<InputBreakdownSubViewProps> = ({
               )}
 
               {/* Detail Problem / Catatan Pekerjaan Hari Ini */}
-              <div className={activeBreakdownForSelectedUnit ? 'sm:col-span-3' : 'sm:col-span-2'}>
+              <div className={isAppendingToExistingBD ? 'sm:col-span-3' : isBacklogType ? 'sm:col-span-1' : 'sm:col-span-2'}>
                 <label className="block text-[11px] font-mono font-bold uppercase tracking-wider text-stone-300 mb-1 flex items-center justify-between">
                   <span>
-                    {activeBreakdownForSelectedUnit
+                    {isAppendingToExistingBD
                       ? 'Catatan Pembaruan Pekerjaan Hari Ini'
+                      : isBacklogType
+                      ? 'Detail Temuan / Pekerjaan Backlog'
                       : 'Detail Problem'} <span className="text-rose-400">*</span>
                   </span>
-                  {activeBreakdownForSelectedUnit && (
+                  {isAppendingToExistingBD && activeBreakdownForSelectedUnit && (
                     <span className="text-[10px] text-amber-400 font-mono">
                       (Akan ditambahkan ke riwayat pekerjaan MO {activeBreakdownForSelectedUnit.noMaintenanceOrder || activeBreakdownForSelectedUnit.noNotifikasi})
                     </span>
@@ -829,15 +912,19 @@ export const InputBreakdownSubView: React.FC<InputBreakdownSubViewProps> = ({
                   value={formData.detailProblem}
                   onChange={(e) => setFormData({ ...formData, detailProblem: e.target.value })}
                   placeholder={
-                    activeBreakdownForSelectedUnit
+                    isAppendingToExistingBD
                       ? 'Deskripsikan progres pekerjaan hari ini (contoh: Lanjut perbaikan transmisi, penggantian seal, tes kelistrikan...)'
+                      : isBacklogType
+                      ? 'Deskripsikan rencana perbaikan / temuan backlog (unit masih beroperasi normal)...'
                       : 'Deskripsikan laporan awal masalah/kerusakan unit...'
                   }
                   className="w-full bg-stone-800/90 border border-stone-700 rounded-xl px-3 py-2 text-xs text-stone-100 placeholder-stone-500 focus:outline-none focus:ring-2 focus:ring-amber-500 resize-none"
                 />
                 <p className="text-[10px] text-stone-500 mt-0.5">
-                  {activeBreakdownForSelectedUnit
+                  {isAppendingToExistingBD
                     ? 'Catatan ini akan tersimpan dalam riwayat timeline perbaikan unit ini.'
+                    : isBacklogType
+                    ? 'Tersimpan sebagai Planning Backlog di Tab 2 Dashboard Maintenance untuk dijadwalkan & dieksekusi.'
                     : 'Catatan problem awal ini akan bersifat tetap (read-only) saat proses update'}
                 </p>
               </div>
@@ -852,16 +939,20 @@ export const InputBreakdownSubView: React.FC<InputBreakdownSubViewProps> = ({
               disabled={!canInsert}
               className={`flex items-center gap-2 px-6 py-3 rounded-xl font-mono font-black text-xs uppercase tracking-wider transition ${
                 canInsert
-                  ? 'bg-amber-500 text-stone-950 hover:bg-amber-400 shadow-lg shadow-amber-500/20 active:scale-95 cursor-pointer'
+                  ? isBacklogType
+                    ? 'bg-sky-500 text-stone-950 hover:bg-sky-400 shadow-lg shadow-sky-500/20 active:scale-95 cursor-pointer'
+                    : 'bg-amber-500 text-stone-950 hover:bg-amber-400 shadow-lg shadow-amber-500/20 active:scale-95 cursor-pointer'
                   : 'bg-stone-800 text-stone-500 border border-stone-700 cursor-not-allowed opacity-60'
               }`}
             >
               {canInsert ? <Save className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
               <span>
                 {canInsert
-                  ? (activeBreakdownForSelectedUnit
-                      ? `SIMPAN UPDATE PEKERJAAN (REFF MO: ${activeBreakdownForSelectedUnit.noMaintenanceOrder || activeBreakdownForSelectedUnit.noNotifikasi})`
-                      : 'SIMPAN LAPORAN BREAKDOWN BARU')
+                  ? isBacklogType
+                    ? 'SIMPAN PLANNING BACKLOG BARU'
+                    : isAppendingToExistingBD && activeBreakdownForSelectedUnit
+                    ? `SIMPAN UPDATE PEKERJAAN (REFF MO: ${activeBreakdownForSelectedUnit.noMaintenanceOrder || activeBreakdownForSelectedUnit.noNotifikasi})`
+                    : 'SIMPAN LAPORAN BREAKDOWN BARU'
                   : 'AKSES HANYA VIEW (PENGISIAN DINONAKTIFKAN)'}
               </span>
             </button>
@@ -879,7 +970,7 @@ export const InputBreakdownSubView: React.FC<InputBreakdownSubViewProps> = ({
                 <span>Daftar Laporan Breakdown Hasil Input</span>
               </h3>
               <p className="text-xs text-stone-400 mt-0.5">
-                Menampilkan {displayedBreakdownRecords.length} dari {breakdowns.length} total laporan kerusakan terdaftar di database
+                Menampilkan {displayedBreakdownRecords.length} dari {breakdowns.length} total laporan terdaftar di database
                 {searchQuery && (
                   <span className="text-amber-400 ml-1.5 font-mono font-bold">
                     (Filter pencarian: &quot;{searchQuery}&quot;)
@@ -888,8 +979,8 @@ export const InputBreakdownSubView: React.FC<InputBreakdownSubViewProps> = ({
               </p>
             </div>
 
-            {/* Tab Filter: Unit Sedang Breakdown vs Semua Riwayat */}
-            <div className="flex items-center gap-1.5 p-1 bg-stone-950 rounded-xl border border-stone-800">
+            {/* Tab Filter: BD Existing vs Planning Backlog vs Semua Riwayat */}
+            <div className="flex flex-wrap items-center gap-1.5 p-1 bg-stone-950 rounded-xl border border-stone-800">
               <button
                 type="button"
                 onClick={() => setTableFilterTab('ACTIVE')}
@@ -899,15 +990,35 @@ export const InputBreakdownSubView: React.FC<InputBreakdownSubViewProps> = ({
                     : 'text-stone-400 hover:text-stone-200'
                 }`}
               >
-                <span>Sedang Breakdown</span>
+                <span>BD Existing</span>
                 <span
-                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${
+                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold tabular-nums ${
                     tableFilterTab === 'ACTIVE'
                       ? 'bg-stone-950/20 text-stone-950'
                       : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
                   }`}
                 >
                   {activeBreakdownRecords.length}
+                </span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setTableFilterTab('PLANNING')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition flex items-center gap-1.5 cursor-pointer ${
+                  tableFilterTab === 'PLANNING'
+                    ? 'bg-sky-500 text-stone-950 shadow'
+                    : 'text-stone-400 hover:text-stone-200'
+                }`}
+              >
+                <span>Planning Backlog</span>
+                <span
+                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold tabular-nums ${
+                    tableFilterTab === 'PLANNING'
+                      ? 'bg-stone-950/20 text-stone-950'
+                      : 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
+                  }`}
+                >
+                  {planningBacklogRecords.length}
                 </span>
               </button>
               <button
@@ -921,7 +1032,7 @@ export const InputBreakdownSubView: React.FC<InputBreakdownSubViewProps> = ({
               >
                 <span>Semua Riwayat (Termasuk READY)</span>
                 <span
-                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold ${
+                  className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold tabular-nums ${
                     tableFilterTab === 'ALL'
                       ? 'bg-stone-950/20 text-stone-950'
                       : 'bg-stone-800 text-stone-300'
@@ -990,10 +1101,20 @@ export const InputBreakdownSubView: React.FC<InputBreakdownSubViewProps> = ({
               <>
                 <CheckCircle2 className="w-8 h-8 text-emerald-400 mx-auto mb-2" />
                 <p className="text-xs text-stone-200 font-mono font-bold">
-                  Tidak ada unit yang sedang berstatus Breakdown aktif.
+                  Tidak ada unit yang sedang berstatus BD Existing aktif.
                 </p>
                 <p className="text-[11px] text-stone-400 mt-1">
-                  Seluruh unit telah selesai diperbaiki dan berstatus READY. Klik tab &quot;Semua Riwayat&quot; di atas untuk melihat arsip data.
+                  Seluruh unit telah selesai diperbaiki dan berstatus READY. Klik tab &quot;Planning Backlog&quot; atau &quot;Semua Riwayat&quot; di atas untuk melihat daftar lainnya.
+                </p>
+              </>
+            ) : tableFilterTab === 'PLANNING' ? (
+              <>
+                <Calendar className="w-8 h-8 text-sky-400 mx-auto mb-2" />
+                <p className="text-xs text-stone-200 font-mono font-bold">
+                  Belum ada daftar Planning Backlog aktif.
+                </p>
+                <p className="text-[11px] text-stone-400 mt-1">
+                  Pilih tipe &quot;BACKLOG (BL)&quot; pada formulir di atas untuk mencatat temuan backlog tanpa menghentikan operasi unit.
                 </p>
               </>
             ) : (
@@ -1073,13 +1194,16 @@ export const InputBreakdownSubView: React.FC<InputBreakdownSubViewProps> = ({
                       <td className="px-3 py-3 whitespace-nowrap">
                         {(() => {
                           const t = (b.breakdownType || 'UNSCHEDULE').toUpperCase().trim();
-                          const shortCode = t === 'SCHEDULE' ? 'SC' : t === 'ACCIDENT' ? 'Acc' : 'Uns';
-                          const fullLabel = t === 'SCHEDULE' ? 'Schedule' : t === 'ACCIDENT' ? 'Accident' : 'Unschedule';
+                          const shortCode = t === 'SCHEDULE' ? 'SC' : t === 'ACCIDENT' ? 'Acc' : t === 'BACKLOG' ? 'BL' : 'Uns';
+                          const fullLabel =
+                            t === 'SCHEDULE' ? 'Schedule' : t === 'ACCIDENT' ? 'Accident' : t === 'BACKLOG' ? 'Backlog' : 'Unschedule';
                           const colorClass =
                             t === 'SCHEDULE'
                               ? 'bg-blue-500/20 text-blue-300 border-blue-500/40'
                               : t === 'ACCIDENT'
                               ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                              : t === 'BACKLOG'
+                              ? 'bg-sky-500/20 text-sky-300 border-sky-500/40'
                               : 'bg-amber-500/20 text-amber-300 border-amber-500/40';
                           return (
                             <span
@@ -1125,11 +1249,18 @@ export const InputBreakdownSubView: React.FC<InputBreakdownSubViewProps> = ({
                               ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
                               : b.statusUnit === 'LIMIT OPERASI'
                               ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
+                              : b.statusUnit === 'PLANNING'
+                              ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
                               : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
                           }`}
                         >
                           {b.statusUnit}
                         </span>
+                        {b.statusUnit === 'PLANNING' && (
+                          <div className="text-[10px] text-sky-300/80 font-mono mt-0.5">
+                            {b.plannedExecutionDate ? `Rencana: ${b.plannedExecutionDate}` : 'Rencana: Kosong'}
+                          </div>
+                        )}
                       </td>
                       <td className="px-3 py-3 whitespace-nowrap text-center">
                         <div className="flex items-center justify-center gap-1.5 font-sans">
@@ -1247,6 +1378,14 @@ export const InputBreakdownSubView: React.FC<InputBreakdownSubViewProps> = ({
                   <span className="text-stone-500 block text-[10px]">STATUS UNIT:</span>
                   <span className="font-bold text-amber-300">{viewingRecord.statusUnit}</span>
                 </div>
+                {(viewingRecord.breakdownType === 'BACKLOG' || viewingRecord.plannedExecutionDate) && (
+                  <div>
+                    <span className="text-stone-500 block text-[10px]">RENCANA TGL EKSEKUSI:</span>
+                    <span className="font-bold text-sky-300">
+                      {viewingRecord.plannedExecutionDate || 'Belum Dijadwalkan'}
+                    </span>
+                  </div>
+                )}
               </div>
 
               <div>
@@ -1367,6 +1506,8 @@ export const InputBreakdownSubView: React.FC<InputBreakdownSubViewProps> = ({
                                     ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
                                     : (u.statusUnit || '').toUpperCase().trim() === 'LIMIT OPERASI'
                                     ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
+                                    : (u.statusUnit || '').toUpperCase().trim() === 'PLANNING'
+                                    ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
                                     : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
                                 }`}
                               >

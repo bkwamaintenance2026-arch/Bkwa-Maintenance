@@ -188,7 +188,7 @@ export const InventoryManagementView: React.FC<InventoryManagementViewProps> = (
   const totalSku = spareParts.length;
   const criticalStock = spareParts.filter((s) => s.qty <= (s.minStock || 2)).length;
   const activePRCount = purchaseRequests.filter((p) => p.status === 'DIAJUKAN' || p.status === 'DISETUJUI').length;
-  const activeBreakdowns = breakdowns.filter((b) => b.statusUnit !== 'READY').length;
+  const activeBreakdowns = breakdowns.filter((b) => b.statusUnit !== 'READY' && b.statusUnit !== 'PLANNING').length;
 
   return (
     <div className="space-y-6">

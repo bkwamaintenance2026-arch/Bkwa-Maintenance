@@ -182,7 +182,11 @@ export const generatePartRequirementPDF = (
           item.partNumber || '-',
           item.qty,
           item.satuan || 'Pcs',
-          breakdown.statusUnit === 'READY' ? 'Sudah Terpasang' : 'Dibutuhkan Segera (Urgent)',
+          breakdown.statusUnit === 'READY'
+            ? 'Sudah Terpasang'
+            : breakdown.statusUnit === 'PLANNING'
+            ? 'Perencanaan (Planning Backlog)'
+            : 'Dibutuhkan Segera (Urgent)',
         ])
       : [
           [

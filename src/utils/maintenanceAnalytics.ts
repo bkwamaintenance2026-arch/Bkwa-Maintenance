@@ -155,6 +155,42 @@ export function isStatusReadyEquivalent(status: string): boolean {
   return normalized === 'READY' || normalized === 'LIMIT OPERASI';
 }
 
+export function isStatusPlanning(status: string): boolean {
+  return String(status || '').toUpperCase().trim() === 'PLANNING';
+}
+
+/**
+ * Untuk record BACKLOG yang dieksekusi, tanggal mulai breakdown adalah saat eksekusi dimulai
+ * (executionStartDate), BUKAN tanggal temuan Backlog (tanggal).
+ */
+export function getEffectiveBreakdownStartYmd(b: BreakdownRecord): string {
+  if (b.executionStartDate) {
+    return normalizeDateToYmd(b.executionStartDate) || normalizeDateToYmd(b.tanggal || b.startJob);
+  }
+  const isBacklog = (b.breakdownType || '').toUpperCase().trim() === 'BACKLOG';
+  if (isBacklog && b.riwayatUpdate && b.riwayatUpdate.length > 0) {
+    const firstExec = [...b.riwayatUpdate]
+      .sort((a, z) => (a.createdAt || a.startJob || a.tanggal || '').localeCompare(z.createdAt || z.startJob || z.tanggal || ''))
+      .find((u) => !isStatusPlanning(u.statusUnit || ''));
+    if (firstExec) {
+      return normalizeDateToYmd(firstExec.startJob || firstExec.tanggal) || normalizeDateToYmd(b.tanggal || b.startJob);
+    }
+  }
+  return normalizeDateToYmd(b.tanggal || b.startJob);
+}
+
+export function getEffectiveBreakdownStartTime(b: BreakdownRecord): string {
+  if (b.executionStartTime) return b.executionStartTime;
+  const isBacklog = (b.breakdownType || '').toUpperCase().trim() === 'BACKLOG';
+  if (isBacklog && b.riwayatUpdate && b.riwayatUpdate.length > 0) {
+    const firstExec = [...b.riwayatUpdate]
+      .sort((a, z) => (a.createdAt || a.startJob || a.tanggal || '').localeCompare(z.createdAt || z.startJob || z.tanggal || ''))
+      .find((u) => !isStatusPlanning(u.statusUnit || ''));
+    if (firstExec?.jamStart) return firstExec.jamStart;
+  }
+  return b.jamBreakdown || b.jamStart || '07:00';
+}
+
 function parseDateTimeMs(ymd: string, timeStr?: string, fallbackHour = 7): number | null {
   const d = parseYmdLocal(ymd);
   if (!d) return null;
@@ -226,7 +262,8 @@ export function resolvePeriodRange(
   let minYmd = `${now.getFullYear()}-01-01`;
   let maxYmd = toYmdLocal(now);
   allBreakdowns.forEach((b) => {
-    const d = normalizeDateToYmd(b.tanggal || b.startJob);
+    if (isStatusPlanning(getEffectiveBreakdownStatus(b))) return;
+    const d = getEffectiveBreakdownStartYmd(b);
     if (d) {
       if (d < minYmd) minYmd = d;
       if (d > maxYmd) maxYmd = d;
@@ -322,9 +359,9 @@ function computeWorkingBreakdownHoursInPeriod(
   holidayDateSet: Set<string>,
   now: Date
 ): { hours: number; resolvedEndYmd: string } {
-  const bdStartYmd = normalizeDateToYmd(b.tanggal || b.startJob);
+  const bdStartYmd = getEffectiveBreakdownStartYmd(b);
   const resolvedEndYmd = getRecordResolvedEndYmd(b, effectiveStatus, now);
-  if (!bdStartYmd) {
+  if (!bdStartYmd || isStatusPlanning(effectiveStatus)) {
     return { hours: 0, resolvedEndYmd };
   }
 
@@ -367,7 +404,7 @@ function computeWorkingBreakdownHoursInPeriod(
       return { hours: Math.min(8, Number(b.downtimeHours)), resolvedEndYmd };
     }
     const latest = getLatestUpdateEntry(b);
-    const startMs = parseDateTimeMs(bdStartYmd, b.jamBreakdown || b.jamStart || '07:00', 7);
+    const startMs = parseDateTimeMs(bdStartYmd, getEffectiveBreakdownStartTime(b), 7);
     const endTimeStr = latest?.jamFinish || b.jamFinish || '';
     const endMs = endTimeStr
       ? parseDateTimeMs(resolvedEndYmd, endTimeStr, 16)
@@ -443,6 +480,7 @@ export function computeMaintenanceAnalytics({
     let hasLimitOps = false;
     related.forEach((b) => {
       const eff = getEffectiveBreakdownStatus(b);
+      if (eff === 'PLANNING') return;
       if (eff === 'BREAKDOWN') hasActiveBd = true;
       else if (eff === 'LIMIT OPERASI') hasLimitOps = true;
     });
@@ -487,8 +525,13 @@ export function computeMaintenanceAnalytics({
   // Filter Breakdown Records sesuai 4 dimensi: Periode, Jenis, No Unit, Status
   const filteredBreakdowns: BreakdownWithComputed[] = [];
   breakdowns.forEach((b) => {
-    const bdDate = normalizeDateToYmd(b.tanggal || b.startJob);
     const effectiveStatus = getEffectiveBreakdownStatus(b);
+    // Record berstatus PLANNING (Backlog belum dieksekusi) TIDAK dihitung ke Breakdown/Downtime/PA
+    if (isStatusPlanning(effectiveStatus)) {
+      return;
+    }
+
+    const bdDate = getEffectiveBreakdownStartYmd(b);
     const isReadyEquivalent = isStatusReadyEquivalent(effectiveStatus);
     const isLimitOperasi = effectiveStatus === 'LIMIT OPERASI';
     const resolvedEndYmd = getRecordResolvedEndYmd(b, effectiveStatus, now);

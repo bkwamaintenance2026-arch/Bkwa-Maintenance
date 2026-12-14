@@ -337,6 +337,8 @@ export const TransaksiSparePartSubView: React.FC<TransaksiSparePartSubViewProps>
                           className={`px-2 py-0.5 rounded text-[10px] font-bold ${
                             b.statusUnit === 'READY'
                               ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
+                              : b.statusUnit === 'PLANNING'
+                              ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
                               : b.statusUnit === 'LIMIT OPERASI'
                               ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
                               : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'

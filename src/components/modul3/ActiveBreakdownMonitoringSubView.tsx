@@ -10,6 +10,7 @@ import {
   PART_SATUAN_OPTIONS,
   BREAKDOWN_PROGRESS_OPTIONS,
   BREAKDOWN_STATUS_UNIT_OPTIONS,
+  PLANNING_STATUS_UNIT_OPTIONS,
   ManpowerData, 
   UserAccount 
 } from '../../types';
@@ -98,6 +99,7 @@ interface ActiveBreakdownMonitoringSubViewProps {
       remark?: string;
       partsJasa?: BreakdownPartJasaItem[];
       component?: BreakdownComponentOption | string;
+      plannedExecutionDate?: string;
     }
   ) => { success: boolean; message: string; record?: BreakdownRecord };
   onUpdateHistoryEntry?: (
@@ -138,10 +140,13 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
     return () => clearInterval(timer);
   }, []);
 
+  // Sub-Tab Monitoring: BD Existing vs Planning Backlog
+  const [activeMonitoringTab, setActiveMonitoringTab] = useState<'EXISTING' | 'PLANNING'>('EXISTING');
+
   // Filter Search & Sorting
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [filterKomponen, setFilterKomponen] = useState<string>('ALL');
-  const [sortBy, setSortBy] = useState<'DOWNTIME_DESC' | 'DOWNTIME_ASC' | 'UNIT'>('DOWNTIME_DESC');
+  const [sortBy, setSortBy] = useState<'DOWNTIME_DESC' | 'DOWNTIME_ASC' | 'UNIT' | 'PLANNED_DATE'>('DOWNTIME_DESC');
 
   // State Expand / Collapse per No MO Unit
   const [expandedMoIds, setExpandedMoIds] = useState<Set<string>>(() => {
@@ -152,7 +157,7 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
     return initialSet;
   });
 
-  // Jika initialExpandedId berubah dari luar (misal setelah Input Breakdown)
+  // Jika initialExpandedId berubah dari luar (misal setelah Input Breakdown), sinkronkan sub-tab sesuai status record
   useEffect(() => {
     if (initialExpandedId) {
       setExpandedMoIds((prev) => {
@@ -160,8 +165,22 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
         next.add(initialExpandedId);
         return next;
       });
+      const targetRec = breakdowns.find((b) => b.id === initialExpandedId);
+      if (targetRec) {
+        const updates = targetRec.riwayatUpdate;
+        let eff = (targetRec.statusUnit || 'BREAKDOWN').toUpperCase().trim();
+        if (updates && updates.length > 0) {
+          const sorted = [...updates].sort((x, y) => {
+            const tx = x.createdAt || `${x.startJob || x.tanggal || ''} ${x.jamStart || '00:00'}`;
+            const ty = y.createdAt || `${y.startJob || y.tanggal || ''} ${y.jamStart || '00:00'}`;
+            return ty.localeCompare(tx);
+          });
+          if (sorted[0]?.statusUnit) eff = sorted[0].statusUnit.toUpperCase().trim();
+        }
+        setActiveMonitoringTab(eff === 'PLANNING' ? 'PLANNING' : 'EXISTING');
+      }
     }
-  }, [initialExpandedId]);
+  }, [initialExpandedId, breakdowns]);
 
   // Toggle satu row MO
   const toggleExpand = (id: string) => {
@@ -201,6 +220,7 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
     pic2: string;
     pic3: string;
     remark: string;
+    plannedExecutionDate: string;
     partsJasa: BreakdownPartJasaItem[];
     // Sub-form input penambahan part baru
     newPart: {
@@ -341,14 +361,36 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
     });
   };
 
-  // Unit yang sedang aktif breakdown (status unit dari update breakdown terakhir !== 'READY')
-  const activeBreakdowns = useMemo(() => {
+  const getEffectiveStatus = (b: BreakdownRecord) => {
+    const latest = getLatestBreakdownUpdate(b);
+    return (latest?.statusUnit || b.statusUnit || 'BREAKDOWN').toUpperCase().trim();
+  };
+
+  // Hitung downtime spesifik record (PLANNING = 0j; Backlog yang sudah dieksekusi dihitung sejak executionStartDate/Time)
+  const getDowntimeForRecord = (b: BreakdownRecord) => {
+    if (getEffectiveStatus(b) === 'PLANNING') {
+      return { totalHours: 0, days: 0, remainingHours: 0, minutes: 0, formatted: '0j (Planning)' };
+    }
+    return calculateDowntime(b.executionStartDate || b.tanggal, b.executionStartTime || b.jamBreakdown);
+  };
+
+  // Daftar BD Existing (selain READY dan selain PLANNING)
+  const bdExistingBreakdowns = useMemo(() => {
     return breakdowns.filter((b) => {
-      const latest = getLatestBreakdownUpdate(b);
-      const effectiveStatus = (latest?.statusUnit || b.statusUnit || 'BREAKDOWN').toUpperCase().trim();
-      return effectiveStatus !== 'READY';
+      const effectiveStatus = getEffectiveStatus(b);
+      return effectiveStatus !== 'READY' && effectiveStatus !== 'PLANNING';
     });
   }, [breakdowns]);
+
+  // Daftar Planning Backlog (statusUnit === 'PLANNING')
+  const planningBacklogBreakdowns = useMemo(() => {
+    return breakdowns.filter((b) => getEffectiveStatus(b) === 'PLANNING');
+  }, [breakdowns]);
+
+  // Daftar aktif sesuai Sub-Tab yang dipilih (BD Existing | Planning Backlog)
+  const activeBreakdowns = useMemo(() => {
+    return activeMonitoringTab === 'PLANNING' ? planningBacklogBreakdowns : bdExistingBreakdowns;
+  }, [activeMonitoringTab, bdExistingBreakdowns, planningBacklogBreakdowns]);
 
   // Filter & Search data
   const filteredActiveBreakdowns = useMemo(() => {
@@ -365,6 +407,7 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
         const problem = (b.detailProblem || '').toLowerCase();
         const comp = (b.component || '').toLowerCase();
         const bType = (b.breakdownType || '').toLowerCase();
+        const planDate = (b.plannedExecutionDate || '').toLowerCase();
 
         // Cari juga di rincian update pekerjaan terakhir & mekanik
         const latestUpdate = getLatestBreakdownUpdate(b);
@@ -378,6 +421,8 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
           problem.includes(kw) ||
           comp.includes(kw) ||
           bType.includes(kw) ||
+          (bType === 'backlog' && kw === 'bl') ||
+          planDate.includes(kw) ||
           job.includes(kw) ||
           pics.includes(kw)
         );
@@ -390,28 +435,39 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
   // Urutkan data berdasarkan kriteria terpilih
   const sortedBreakdowns = useMemo(() => {
     return [...filteredActiveBreakdowns].sort((a, b) => {
-      const dtA = calculateDowntime(a.tanggal, a.jamBreakdown).totalHours;
-      const dtB = calculateDowntime(b.tanggal, b.jamBreakdown).totalHours;
+      if (sortBy === 'PLANNED_DATE') {
+        const pA = (a.plannedExecutionDate || '').trim();
+        const pB = (b.plannedExecutionDate || '').trim();
+        if (pA && !pB) return -1;
+        if (!pA && pB) return 1;
+        if (pA && pB && pA !== pB) return pA.localeCompare(pB);
+        return (b.tanggal || '').localeCompare(a.tanggal || '');
+      }
+
+      const dtA = getDowntimeForRecord(a).totalHours;
+      const dtB = getDowntimeForRecord(b).totalHours;
 
       if (sortBy === 'DOWNTIME_DESC') {
-        return dtB - dtA; // Terlama di atas
+        if (dtB !== dtA) return dtB - dtA; // Terlama di atas
+        return (b.tanggal || '').localeCompare(a.tanggal || '');
       } else if (sortBy === 'DOWNTIME_ASC') {
-        return dtA - dtB;
+        if (dtA !== dtB) return dtA - dtB;
+        return (a.tanggal || '').localeCompare(b.tanggal || '');
       } else {
         return (a.noUnit || '').localeCompare(b.noUnit || '');
       }
     });
   }, [filteredActiveBreakdowns, sortBy, currentTime]);
 
-  // Statistik Ringkasan Unit Aktif
+  // Statistik Ringkasan BD Existing
   const stats = useMemo(() => {
-    const total = activeBreakdowns.length;
+    const total = bdExistingBreakdowns.length;
     let criticalCount = 0; // > 24 jam
     let severeCount = 0;   // > 72 jam
     let sumHours = 0;
 
-    activeBreakdowns.forEach((b) => {
-      const dt = calculateDowntime(b.tanggal, b.jamBreakdown);
+    bdExistingBreakdowns.forEach((b) => {
+      const dt = getDowntimeForRecord(b);
       sumHours += dt.totalHours;
       if (dt.totalHours >= 24) criticalCount++;
       if (dt.totalHours >= 72) severeCount++;
@@ -420,7 +476,15 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
     const avgHours = total > 0 ? (sumHours / total).toFixed(1) : '0';
 
     return { total, criticalCount, severeCount, avgHours };
-  }, [activeBreakdowns, currentTime]);
+  }, [bdExistingBreakdowns, currentTime]);
+
+  // Statistik Ringkasan Planning Backlog
+  const planningStats = useMemo(() => {
+    const total = planningBacklogBreakdowns.length;
+    const scheduledCount = planningBacklogBreakdowns.filter((b) => Boolean((b.plannedExecutionDate || '').trim())).length;
+    const unscheduledCount = total - scheduledCount;
+    return { total, scheduledCount, unscheduledCount };
+  }, [planningBacklogBreakdowns]);
 
   // Daftar Komponen Unik untuk filter
   const componentOptions = useMemo(() => {
@@ -473,6 +537,7 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
       pic2: latest?.pic2 || '',
       pic3: latest?.pic3 || '',
       remark: '',
+      plannedExecutionDate: b.plannedExecutionDate || '',
       partsJasa: [],
       newPart: {
         jenis: 'Part',
@@ -505,6 +570,7 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
         pic2: '',
         pic3: '',
         remark: '',
+        plannedExecutionDate: '',
         partsJasa: [],
         newPart: {
           jenis: 'Part',
@@ -617,6 +683,7 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
         pic2: updateItem.pic2 || '',
         pic3: updateItem.pic3 || '',
         remark: updateItem.remark || '',
+        plannedExecutionDate: updateItem.plannedExecutionDate ?? b.plannedExecutionDate ?? '',
         partsJasa: updateItem.partsJasa && updateItem.partsJasa.length > 0 ? updateItem.partsJasa : [],
       },
     }));
@@ -661,6 +728,9 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
       return;
     }
 
+    const wasPlanning = getEffectiveStatus(b) === 'PLANNING';
+    const nextStatusNorm = String(form.statusUnit || '').toUpperCase().trim();
+
     setSavingId(b.id);
 
     try {
@@ -683,6 +753,7 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
           pic2: form.pic2.trim(),
           pic3: form.pic3.trim(),
           remark: form.remark.trim(),
+          plannedExecutionDate: form.plannedExecutionDate.trim(),
           partsJasa: form.partsJasa.length > 0 ? form.partsJasa : [],
         });
       } else {
@@ -699,6 +770,7 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
           pic2: form.pic2.trim(),
           pic3: form.pic3.trim(),
           remark: form.remark.trim(),
+          plannedExecutionDate: form.plannedExecutionDate.trim(),
           partsJasa: form.partsJasa.length > 0 ? form.partsJasa : undefined,
         });
       }
@@ -711,9 +783,25 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
           return next;
         });
 
-        if (form.statusUnit === 'READY') {
+        if (wasPlanning && nextStatusNorm !== 'PLANNING' && nextStatusNorm !== 'READY') {
+          setActiveMonitoringTab('EXISTING');
+          setExpandedMoIds((prev) => {
+            const next = new Set(prev);
+            next.add(b.id);
+            return next;
+          });
+          setToastMessage({
+            text: `Backlog ${b.noUnit} mulai dieksekusi (${nextStatusNorm}) & dipindahkan ke tab BD Existing!`,
+            type: 'success',
+          });
+        } else if (nextStatusNorm === 'READY') {
           setToastMessage({
             text: `Unit ${b.noUnit} telah diupdate menjadi READY dan otomatis tersimpan di History Breakdown!`,
+            type: 'success',
+          });
+        } else if (nextStatusNorm === 'PLANNING') {
+          setToastMessage({
+            text: `Planning Backlog ${b.noUnit} (MO: ${b.noMaintenanceOrder || b.noNotifikasi}) berhasil diperbarui (0j Downtime).`,
             type: 'success',
           });
         } else if (form.editingUpdateId) {
@@ -755,11 +843,14 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
       expandedMoIds,
       getLatestUpdate: getLatestBreakdownUpdate,
       calculateDowntimeFn: calculateDowntime,
+      getDowntimeForRecordFn: getDowntimeForRecord,
       getSortedUpdatesFn: getSortedUpdates,
       extractPartsFn: extractBreakdownPartsJasa,
       draftPartsById,
       signatories,
       currentTimeStr: getCurrentTimeString(),
+      monitoringMode: activeMonitoringTab,
+      planningStats,
     });
   };
 
@@ -901,6 +992,7 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
                 <span className="px-1.5 py-0.2 rounded bg-blue-500/20 text-blue-300 border border-blue-500/30 font-bold" title="Schedule">SC</span>
                 <span className="px-1.5 py-0.2 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 font-bold" title="Unschedule">Uns</span>
                 <span className="px-1.5 py-0.2 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30 font-bold" title="Accident">Acc</span>
+                <span className="px-1.5 py-0.2 rounded bg-sky-500/20 text-sky-300 border border-sky-500/30 font-bold" title="Backlog">BL</span>
               </div>
             </div>
             <h2 className="text-base sm:text-lg font-black font-mono text-stone-100 tracking-wide mt-1 flex items-center gap-2">
@@ -908,7 +1000,7 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
               <span>DASHBOARD MAINTENANCE &amp; MONITORING BREAKDOWN</span>
             </h2>
             <p className="text-[11px] text-stone-400 mt-0.5 max-w-2xl">
-              Tracking downtime aktual, update Start/End Date-Time, Komponen sistem, penugasan PIC (Mekanik Luar), input Spare Part langsung di bawah No. MO (+), dan setup validasi 3 pihak.
+              Monitoring BD Existing (realtime downtime) dan Planning Backlog (belum dieksekusi, 0j downtime), update Start/End Date-Time, Komponen sistem, PIC, Spare Part, dan setup validasi 3 pihak.
             </p>
           </div>
 
@@ -920,10 +1012,10 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
                 type="button"
                 onClick={() => setShowMonitoringPrintModal(true)}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 text-xs font-mono font-bold transition shadow-lg shadow-amber-500/20 cursor-pointer"
-                title="Print dan Preview Laporan Harian Monitoring Breakdown sesuai tampilan layar"
+                title="Print dan Preview Laporan sesuai tab yang sedang aktif"
               >
                 <Printer className="w-3.5 h-3.5" />
-                <span>Print Preview Laporan</span>
+                <span>Print Preview {activeMonitoringTab === 'PLANNING' ? 'Backlog' : 'Laporan'}</span>
               </button>
             )}
 
@@ -939,46 +1031,139 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
           </div>
         </div>
 
-        {/* 4 Kartu Metrik Ringkasan */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 pt-4 border-t border-stone-800/80 mt-4">
-          <div className="bg-stone-950/80 border border-stone-800 p-2.5 rounded-xl">
-            <span className="text-[9px] font-mono text-stone-400 block mb-0.5">TOTAL UNIT BREAKDOWN</span>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-xl font-black font-mono text-stone-100">{stats.total}</span>
-              <span className="text-[10px] font-mono text-rose-400 font-bold">Unit Aktif</span>
-            </div>
+        {/* Segmented Sub-Tab Bar: BD Existing | Planning Backlog */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-3.5 mt-3.5 border-t border-stone-800/80">
+          <div className="inline-flex items-center gap-1.5 bg-stone-950/90 p-1 rounded-xl border border-stone-800 w-fit">
+            <button
+              id="subtab-bd-existing"
+              type="button"
+              onClick={() => setActiveMonitoringTab('EXISTING')}
+              className={`px-3.5 py-2 rounded-lg text-xs font-mono font-bold transition flex items-center gap-2 cursor-pointer ${
+                activeMonitoringTab === 'EXISTING'
+                  ? 'bg-amber-500 text-stone-950 shadow-md shadow-amber-500/20'
+                  : 'text-stone-400 hover:text-stone-200 hover:bg-stone-800/60'
+              }`}
+            >
+              <Wrench className="w-3.5 h-3.5" />
+              <span>BD Existing</span>
+              <span
+                className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold tabular-nums ${
+                  activeMonitoringTab === 'EXISTING'
+                    ? 'bg-stone-950/20 text-stone-950'
+                    : 'bg-rose-500/20 text-rose-400 border border-rose-500/40'
+                }`}
+              >
+                {bdExistingBreakdowns.length}
+              </span>
+            </button>
+
+            <button
+              id="subtab-planning-backlog"
+              type="button"
+              onClick={() => setActiveMonitoringTab('PLANNING')}
+              className={`px-3.5 py-2 rounded-lg text-xs font-mono font-bold transition flex items-center gap-2 cursor-pointer ${
+                activeMonitoringTab === 'PLANNING'
+                  ? 'bg-sky-500 text-stone-950 shadow-md shadow-sky-500/20'
+                  : 'text-stone-400 hover:text-stone-200 hover:bg-stone-800/60'
+              }`}
+            >
+              <Calendar className="w-3.5 h-3.5" />
+              <span>Planning Backlog</span>
+              <span
+                className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold tabular-nums ${
+                  activeMonitoringTab === 'PLANNING'
+                    ? 'bg-stone-950/20 text-stone-950'
+                    : 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
+                }`}
+              >
+                {planningBacklogBreakdowns.length}
+              </span>
+            </button>
           </div>
 
-          <div className="bg-stone-950/80 border border-stone-800 p-2.5 rounded-xl">
-            <span className="text-[9px] font-mono text-amber-400 block mb-0.5 flex items-center gap-1">
-              <AlertTriangle className="w-2.5 h-2.5 text-amber-400" />
-              <span>DOWNTIME &gt; 24 JAM</span>
-            </span>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-xl font-black font-mono text-amber-300">{stats.criticalCount}</span>
-              <span className="text-[10px] font-mono text-stone-500">Unit</span>
-            </div>
-          </div>
-
-          <div className="bg-stone-950/80 border border-stone-800 p-2.5 rounded-xl">
-            <span className="text-[9px] font-mono text-rose-400 block mb-0.5 flex items-center gap-1">
-              <ShieldAlert className="w-2.5 h-2.5 text-rose-400" />
-              <span>KRITIS (&gt; 72 JAM)</span>
-            </span>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-xl font-black font-mono text-rose-400">{stats.severeCount}</span>
-              <span className="text-[10px] font-mono text-stone-500">Unit</span>
-            </div>
-          </div>
-
-          <div className="bg-stone-950/80 border border-stone-800 p-2.5 rounded-xl">
-            <span className="text-[9px] font-mono text-blue-400 block mb-0.5">RATA-RATA DOWNTIME</span>
-            <div className="flex items-baseline gap-1.5">
-              <span className="text-xl font-black font-mono text-blue-400">{stats.avgHours}</span>
-              <span className="text-[10px] font-mono text-stone-500">Jam / Unit</span>
-            </div>
-          </div>
+          <span className="text-[11px] font-mono text-stone-400">
+            {activeMonitoringTab === 'PLANNING'
+              ? 'Daftar rencana perbaikan Backlog (unit tetap beroperasi, downtime baru dihitung saat dieksekusi)'
+              : 'Daftar unit Breakdown / Limit Operasi yang sedang ditangani (downtime berjalan)'}
+          </span>
         </div>
+
+        {/* 4 Kartu Metrik Ringkasan */}
+        {activeMonitoringTab === 'EXISTING' ? (
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 pt-3.5 border-t border-stone-800/60 mt-3">
+            <div className="bg-stone-950/80 border border-stone-800 p-2.5 rounded-xl">
+              <span className="text-[9px] font-mono text-stone-400 block mb-0.5">TOTAL UNIT BREAKDOWN</span>
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-xl font-black font-mono tabular-nums text-stone-100">{stats.total}</span>
+                <span className="text-[10px] font-mono text-rose-400 font-bold">Unit Aktif</span>
+              </div>
+            </div>
+
+            <div className="bg-stone-950/80 border border-stone-800 p-2.5 rounded-xl">
+              <span className="text-[9px] font-mono text-amber-400 block mb-0.5 flex items-center gap-1">
+                <AlertTriangle className="w-2.5 h-2.5 text-amber-400" />
+                <span>DOWNTIME &gt; 24 JAM</span>
+              </span>
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-xl font-black font-mono tabular-nums text-amber-300">{stats.criticalCount}</span>
+                <span className="text-[10px] font-mono text-stone-500">Unit</span>
+              </div>
+            </div>
+
+            <div className="bg-stone-950/80 border border-stone-800 p-2.5 rounded-xl">
+              <span className="text-[9px] font-mono text-rose-400 block mb-0.5 flex items-center gap-1">
+                <ShieldAlert className="w-2.5 h-2.5 text-rose-400" />
+                <span>KRITIS (&gt; 72 JAM)</span>
+              </span>
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-xl font-black font-mono tabular-nums text-rose-400">{stats.severeCount}</span>
+                <span className="text-[10px] font-mono text-stone-500">Unit</span>
+              </div>
+            </div>
+
+            <div className="bg-stone-950/80 border border-stone-800 p-2.5 rounded-xl">
+              <span className="text-[9px] font-mono text-blue-400 block mb-0.5">RATA-RATA DOWNTIME</span>
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-xl font-black font-mono tabular-nums text-blue-400">{stats.avgHours}</span>
+                <span className="text-[10px] font-mono text-stone-500">Jam / Unit</span>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 pt-3.5 border-t border-stone-800/60 mt-3">
+            <div className="bg-stone-950/80 border border-sky-900/60 p-2.5 rounded-xl">
+              <span className="text-[9px] font-mono text-sky-400 block mb-0.5">TOTAL PLANNING BACKLOG</span>
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-xl font-black font-mono tabular-nums text-stone-100">{planningStats.total}</span>
+                <span className="text-[10px] font-mono text-sky-400 font-bold">Item Rencana</span>
+              </div>
+            </div>
+
+            <div className="bg-stone-950/80 border border-stone-800 p-2.5 rounded-xl">
+              <span className="text-[9px] font-mono text-emerald-400 block mb-0.5">SUDAH DIJADWALKAN</span>
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-xl font-black font-mono tabular-nums text-emerald-300">{planningStats.scheduledCount}</span>
+                <span className="text-[10px] font-mono text-stone-500">Ada Tgl Rencana</span>
+              </div>
+            </div>
+
+            <div className="bg-stone-950/80 border border-stone-800 p-2.5 rounded-xl">
+              <span className="text-[9px] font-mono text-amber-400 block mb-0.5">BELUM DIJADWALKAN</span>
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-xl font-black font-mono tabular-nums text-amber-300">{planningStats.unscheduledCount}</span>
+                <span className="text-[10px] font-mono text-stone-500">Menunggu Jadwal</span>
+              </div>
+            </div>
+
+            <div className="bg-stone-950/80 border border-stone-800 p-2.5 rounded-xl">
+              <span className="text-[9px] font-mono text-stone-400 block mb-0.5">DAMPAK DOWNTIME &amp; PA</span>
+              <div className="flex items-baseline gap-1.5">
+                <span className="text-xl font-black font-mono tabular-nums text-sky-300">0 Jam</span>
+                <span className="text-[10px] font-mono text-stone-500">Unit Beroperasi Normal</span>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Filter, Kontrol Pencarian, dan Tombol Expand/Collapse All */}
@@ -1032,8 +1217,9 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
             onChange={(e) => setSortBy(e.target.value as any)}
             className="bg-stone-950 border border-stone-700 rounded-lg px-2.5 py-1.5 text-xs text-amber-400 font-mono font-bold focus:ring-1 focus:ring-amber-500 focus:outline-none"
           >
-            <option value="DOWNTIME_DESC">Downtime Terlama</option>
-            <option value="DOWNTIME_ASC">Downtime Terpendek</option>
+            <option value="DOWNTIME_DESC">Downtime Terlama / Terbaru</option>
+            <option value="DOWNTIME_ASC">Downtime Terpendek / Terlama</option>
+            <option value="PLANNED_DATE">Rencana Tgl Eksekusi</option>
             <option value="UNIT">Nomor Unit</option>
           </select>
         </div>
@@ -1044,11 +1230,23 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
       <div className="bg-stone-900/90 border border-stone-800 rounded-xl shadow-xl overflow-hidden w-full">
         {sortedBreakdowns.length === 0 ? (
           <div className="text-center py-12 border border-dashed border-stone-800 m-4 rounded-xl bg-stone-950/40">
-            <CheckCircle2 className="w-10 h-10 text-emerald-400 mx-auto mb-2" />
-            <h3 className="text-sm font-mono font-bold text-stone-100">Semua Unit Dalam Kondisi READY</h3>
-            <p className="text-xs text-stone-400 mt-1 max-w-md mx-auto font-sans">
-              Tidak ada unit yang sedang mengalami breakdown saat ini. Seluruh riwayat tersimpan permanen di menu History Breakdown.
-            </p>
+            {activeMonitoringTab === 'PLANNING' ? (
+              <>
+                <Calendar className="w-10 h-10 text-sky-400 mx-auto mb-2" />
+                <h3 className="text-sm font-mono font-bold text-stone-100">Belum Ada Daftar Planning Backlog</h3>
+                <p className="text-xs text-stone-400 mt-1 max-w-md mx-auto font-sans">
+                  Temuan kerusakan dengan tipe Backlog (BL) pada Sub Modul Input BD akan tampil di sini tanpa mengurangi PA atau menambah Downtime.
+                </p>
+              </>
+            ) : (
+              <>
+                <CheckCircle2 className="w-10 h-10 text-emerald-400 mx-auto mb-2" />
+                <h3 className="text-sm font-mono font-bold text-stone-100">Semua Unit Dalam Kondisi READY</h3>
+                <p className="text-xs text-stone-400 mt-1 max-w-md mx-auto font-sans">
+                  Tidak ada unit yang sedang mengalami breakdown aktif saat ini. Seluruh riwayat tersimpan permanen di menu History Breakdown.
+                </p>
+              </>
+            )}
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -1059,11 +1257,11 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
                 <th className="p-2 w-7 text-center">No</th>
                 <th className="p-2 w-28">Unit &amp; Tipe</th>
                 <th className="p-2 w-28">Reff No. MO</th>
-                <th className="p-2 w-24">Mulai BD</th>
+                <th className="p-2 w-24">{activeMonitoringTab === 'PLANNING' ? 'Tgl Temuan' : 'Mulai BD'}</th>
                 <th className="p-2 w-48">Problem &amp; Komponen</th>
                 <th className="p-2 w-48">Pekerjaan Terakhir</th>
                 <th className="p-2 w-28">PIC Mekanik</th>
-                <th className="p-2 w-24">Downtime</th>
+                <th className="p-2 w-28">{activeMonitoringTab === 'PLANNING' ? 'Rencana Eksekusi' : 'Downtime'}</th>
                 <th className="p-2 w-24">Status</th>
                 <th className="p-2 w-20 text-center">Aksi</th>
               </tr>
@@ -1071,7 +1269,7 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
             <tbody className="divide-y divide-stone-800/60 font-mono text-[11px]">
               {sortedBreakdowns.map((b, idx) => {
                 const isExpanded = expandedMoIds.has(b.id);
-                const dt = calculateDowntime(b.tanggal, b.jamBreakdown);
+                const dt = getDowntimeForRecord(b);
                 const isSevere = dt.totalHours >= 72;
                 const isCritical = dt.totalHours >= 24 && dt.totalHours < 72;
 
@@ -1090,15 +1288,19 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
 
                 const currentProgress = latestUpdate?.progress || b.progress || 'On Progress';
                 const currentStatus = (latestUpdate?.statusUnit || b.statusUnit || 'BREAKDOWN').toUpperCase().trim();
+                const isPlanningItem = currentStatus === 'PLANNING';
 
-                // Tipe Breakdown: Schedule : SC, Unschedule : Uns, Accident : Acc
+                // Tipe Breakdown: Schedule : SC, Unschedule : Uns, Accident : Acc, Backlog : BL
                 const typeRaw = (b.breakdownType || 'UNSCHEDULE').toUpperCase().trim();
-                const typeShort = typeRaw === 'SCHEDULE' ? 'SC' : typeRaw === 'ACCIDENT' ? 'Acc' : 'Uns';
+                const typeShort =
+                  typeRaw === 'SCHEDULE' ? 'SC' : typeRaw === 'ACCIDENT' ? 'Acc' : typeRaw === 'BACKLOG' ? 'BL' : 'Uns';
                 const typeColor =
                   typeRaw === 'SCHEDULE'
                     ? 'bg-blue-500/20 text-blue-300 border-blue-500/40'
                     : typeRaw === 'ACCIDENT'
                     ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+                    : typeRaw === 'BACKLOG'
+                    ? 'bg-sky-500/20 text-sky-300 border-sky-500/40'
                     : 'bg-amber-500/20 text-amber-300 border-amber-500/40';
 
                 const inlineForm = getInlineForm(b);
@@ -1166,12 +1368,19 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
                         </span>
                       </td>
 
-                      {/* 5. Mulai Breakdown */}
+                      {/* 5. Mulai Breakdown / Tgl Temuan */}
                       <td className="p-2">
-                        <div className="text-stone-200 text-[10px]">{b.tanggal}</div>
-                        <div className="text-[9px] text-amber-400/90 font-bold">
-                          pk {b.jamBreakdown || '-'}
+                        <div className="text-stone-200 text-[10px]">
+                          {isPlanningItem ? b.tanggal : (b.executionStartDate || b.tanggal)}
                         </div>
+                        <div className="text-[9px] text-amber-400/90 font-bold">
+                          pk {isPlanningItem ? (b.jamBreakdown || '-') : (b.executionStartTime || b.jamBreakdown || '-')}
+                        </div>
+                        {!isPlanningItem && b.executionStartDate && b.executionStartDate !== b.tanggal && (
+                          <div className="text-[8.5px] text-sky-400/80" title="Tanggal awal temuan Backlog">
+                            Temuan: {b.tanggal}
+                          </div>
+                        )}
                       </td>
 
                       {/* 6. Komponen & Problem Awal */}
@@ -1203,27 +1412,45 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
                         </div>
                       </td>
 
-                      {/* 9. Realtime Downtime Counter */}
+                      {/* 9. Realtime Downtime Counter / Rencana Tgl Eksekusi */}
                       <td className="p-2">
-                        <span
-                          className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold inline-flex items-center gap-1 ${
-                            isSevere
-                              ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40 shadow-sm animate-pulse'
-                              : isCritical
-                              ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                              : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                          }`}
-                        >
-                          <Clock className="w-2.5 h-2.5 shrink-0" />
-                          <span>{dt.formatted}</span>
-                        </span>
+                        {activeMonitoringTab === 'PLANNING' ? (
+                          <div className="space-y-0.5">
+                            {b.plannedExecutionDate ? (
+                              <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold inline-flex items-center gap-1 bg-sky-500/20 text-sky-300 border border-sky-500/40">
+                                <Calendar className="w-2.5 h-2.5 shrink-0" />
+                                <span>{b.plannedExecutionDate}</span>
+                              </span>
+                            ) : (
+                              <span className="px-1.5 py-0.5 rounded text-[9.5px] font-mono inline-block bg-stone-800 text-stone-400 border border-stone-700">
+                                Belum Dijadwalkan
+                              </span>
+                            )}
+                            <span className="text-[9px] text-stone-500 block">0j (Non-BD)</span>
+                          </div>
+                        ) : (
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-mono font-bold inline-flex items-center gap-1 ${
+                              isSevere
+                                ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40 shadow-sm animate-pulse'
+                                : isCritical
+                                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                                : 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                            }`}
+                          >
+                            <Clock className="w-2.5 h-2.5 shrink-0" />
+                            <span>{dt.formatted}</span>
+                          </span>
+                        )}
                       </td>
 
                       {/* 10. Status Unit & Progress */}
                       <td className="p-2">
                         <span
                           className={`px-1.5 py-0.2 rounded text-[9px] font-bold block w-fit ${
-                            currentStatus === 'LIMIT OPERASI'
+                            currentStatus === 'PLANNING'
+                              ? 'bg-sky-500/20 text-sky-300 border border-sky-500/30'
+                              : currentStatus === 'LIMIT OPERASI'
                               ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30'
                               : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
                           }`}
@@ -1244,11 +1471,13 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
                             className={`px-2 py-1 rounded text-[10px] font-bold font-mono transition cursor-pointer ${
                               isExpanded
                                 ? 'bg-amber-500 text-stone-950'
+                                : isPlanningItem
+                                ? 'bg-sky-500/20 text-sky-300 hover:bg-sky-500 hover:text-stone-950 border border-sky-500/30'
                                 : 'bg-amber-500/20 text-amber-300 hover:bg-amber-500 hover:text-stone-950 border border-amber-500/30'
                             }`}
-                            title="Buka form input update pekerjaan bertingkat"
+                            title={isPlanningItem ? 'Jadwalkan atau mulai eksekusi pekerjaan Backlog' : 'Buka form input update pekerjaan bertingkat'}
                           >
-                            <span>{isExpanded ? 'Tutup' : 'Update'}</span>
+                            <span>{isExpanded ? 'Tutup' : isPlanningItem ? 'Eksekusi' : 'Update'}</span>
                           </button>
 
                           {canPrintPreview && (
@@ -1278,13 +1507,27 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
                                 </div>
                                 <div>
                                   <h4 className="text-xs sm:text-sm font-bold font-mono text-stone-100 flex items-center gap-2 flex-wrap">
-                                    <span>UPDATE PROGRES PERBAIKAN: {b.noUnit} ({b.namaAlat || '-'})</span>
+                                    <span>
+                                      {isPlanningItem ? 'EKSEKUSI / UPDATE PLANNING BACKLOG:' : 'UPDATE PROGRES PERBAIKAN:'} {b.noUnit} ({b.namaAlat || '-'})
+                                    </span>
                                     <span className="text-[10px] px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30">
                                       MO: {b.noMaintenanceOrder || b.noNotifikasi}
                                     </span>
                                   </h4>
                                   <p className="text-[10px] text-stone-400 mt-0.5 font-sans">
-                                    Problem Awal: <span className="text-rose-300 font-semibold">{b.detailProblem || '-'}</span> ({b.component || 'Other'}) • Downtime Berjalan: <span className="text-amber-400 font-bold">{dt.formatted}</span>
+                                    Problem Awal: <span className="text-rose-300 font-semibold">{b.detailProblem || '-'}</span> ({b.component || 'Other'}) •{' '}
+                                    {isPlanningItem ? (
+                                      <span className="text-sky-300 font-bold">Status Planning (0j Downtime)</span>
+                                    ) : (
+                                      <>
+                                        Downtime Berjalan: <span className="text-amber-400 font-bold">{dt.formatted}</span>
+                                      </>
+                                    )}
+                                    {b.plannedExecutionDate && (
+                                      <>
+                                        {' '}• Rencana Eksekusi: <span className="text-sky-300 font-bold">{b.plannedExecutionDate}</span>
+                                      </>
+                                    )}
                                   </p>
                                 </div>
                               </div>
@@ -1434,6 +1677,46 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
                                 </div>
                               </div>
 
+                              {/* Rencana Tanggal Eksekusi (Opsional, khusus Backlog / Planning) */}
+                              {(activeMonitoringTab === 'PLANNING' || isPlanningItem || b.breakdownType === 'BACKLOG') && (
+                                <div className="p-2.5 bg-sky-950/25 border border-sky-800/50 rounded-lg grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
+                                  <div className="sm:col-span-4">
+                                    <div className="flex items-center justify-between mb-0.5">
+                                      <label className="text-[9px] font-mono text-sky-300 font-bold flex items-center gap-1">
+                                        <Calendar className="w-3 h-3 text-sky-400" />
+                                        <span>Rencana Tgl Eksekusi (Opsional)</span>
+                                      </label>
+                                      {inlineForm.plannedExecutionDate && (
+                                        <button
+                                          type="button"
+                                          onClick={() => updateInlineFormField(b.id, 'plannedExecutionDate', '')}
+                                          className="text-[9px] font-mono text-rose-400 hover:text-rose-300 cursor-pointer"
+                                        >
+                                          Kosongkan
+                                        </button>
+                                      )}
+                                    </div>
+                                    <input
+                                      type="date"
+                                      value={inlineForm.plannedExecutionDate}
+                                      onChange={(e) => updateInlineFormField(b.id, 'plannedExecutionDate', e.target.value)}
+                                      className="w-full bg-stone-900 border border-sky-700/60 rounded-lg px-2 py-1.5 text-xs text-sky-100 font-mono focus:ring-1 focus:ring-sky-500 focus:outline-none"
+                                    />
+                                  </div>
+                                  <div className="sm:col-span-8 text-[10px] font-sans text-stone-300 leading-relaxed">
+                                    {isPlanningItem ? (
+                                      <span>
+                                        Selama Status Unit <strong className="text-sky-300">PLANNING</strong>, unit tetap beroperasi (0j Downtime). Untuk mulai eksekusi pekerjaan, ubah Status Unit ke <strong className="text-rose-300">BREAKDOWN</strong> atau <strong className="text-amber-300">LIMIT OPERASI</strong> (atau langsung <strong className="text-emerald-300">READY</strong> jika selesai). Tanggal rencana boleh dikosongkan.
+                                      </span>
+                                    ) : (
+                                      <span>
+                                        Riwayat item Backlog (Tgl Temuan: <strong className="text-stone-100">{b.tanggal}</strong>). Kolom Rencana Tgl Eksekusi bersifat opsional dan boleh dikosongkan.
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+
                               {/* BARIS 2: Komponen Sistem, PIC 1, PIC 2, PIC 3, Progress & Status Unit */}
                               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
                                 {/* Komponen Sistem (Permintaan 3: Engine, Transmisi, Differential & Axel, clutch & PTO, Hydraulic, Electric, Steering System, Brake System, Tyre, Undercurriage, attachment) */}
@@ -1552,7 +1835,7 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
                                   </select>
                                 </div>
 
-                                {/* Status Unit (BREAKDOWN / LIMIT OPERASI / READY) */}
+                                {/* Status Unit (PLANNING / BREAKDOWN / LIMIT OPERASI / READY) */}
                                 <div>
                                   <label className="text-[9px] font-mono text-stone-400 block mb-0.5 font-bold">
                                     Status Unit
@@ -1563,13 +1846,20 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
                                     className={`w-full border rounded-lg px-2 py-1.5 text-xs font-mono font-bold focus:ring-1 focus:outline-none ${
                                       inlineForm.statusUnit === 'READY'
                                         ? 'bg-emerald-950/80 text-emerald-300 border-emerald-500 focus:ring-emerald-400'
+                                        : inlineForm.statusUnit === 'PLANNING'
+                                        ? 'bg-sky-950/80 text-sky-300 border-sky-500 focus:ring-sky-400'
                                         : inlineForm.statusUnit === 'LIMIT OPERASI'
                                         ? 'bg-amber-950/80 text-amber-300 border-amber-500 focus:ring-amber-400'
                                         : 'bg-rose-950/80 text-rose-300 border-rose-500 focus:ring-rose-400'
                                     }`}
                                   >
-                                    {BREAKDOWN_STATUS_UNIT_OPTIONS.map((st) => (
-                                      <option key={st} value={st}>{st}</option>
+                                    {(activeMonitoringTab === 'PLANNING' || isPlanningItem || inlineForm.statusUnit === 'PLANNING'
+                                      ? PLANNING_STATUS_UNIT_OPTIONS
+                                      : BREAKDOWN_STATUS_UNIT_OPTIONS
+                                    ).map((st) => (
+                                      <option key={st} value={st}>
+                                        {st === 'PLANNING' ? 'PLANNING (Tetap Operasi)' : st}
+                                      </option>
                                     ))}
                                   </select>
                                 </div>
@@ -1775,6 +2065,16 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
                                       <Check className="w-3 h-3" />
                                       Unit akan dinyatakan READY, downtime selesai, dan diarsipkan ke History Breakdown.
                                     </span>
+                                  ) : inlineForm.statusUnit === 'PLANNING' ? (
+                                    <span className="text-sky-400 font-bold flex items-center gap-1">
+                                      <Calendar className="w-3 h-3" />
+                                      Tetap di daftar Planning Backlog (unit tetap beroperasi normal, 0j Downtime).
+                                    </span>
+                                  ) : isPlanningItem ? (
+                                    <span className="text-amber-300 font-bold flex items-center gap-1">
+                                      <AlertCircle className="w-3 h-3" />
+                                      Eksekusi dimulai: unit dipindahkan ke BD Existing &amp; perhitungan Downtime dimulai dari Start Date-Time di atas.
+                                    </span>
                                   ) : (
                                     <span>*Data perbaikan dan part akan langsung tersimpan ke log unit ini.</span>
                                   )}
@@ -1896,6 +2196,8 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
                                                 className={`px-1.5 py-0.2 rounded text-[9px] font-bold ${
                                                   upd.statusUnit === 'READY'
                                                     ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                                                    : upd.statusUnit === 'PLANNING'
+                                                    ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
                                                     : upd.statusUnit === 'LIMIT OPERASI'
                                                     ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
                                                     : 'bg-rose-500/20 text-rose-300 border border-rose-500/40'
@@ -1974,7 +2276,9 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
                 </div>
                 <div>
                   <h3 className="text-sm font-bold font-mono text-stone-100">
-                    PRINT PREVIEW LAPORAN MONITORING BREAKDOWN &amp; DOWNTIME
+                    {activeMonitoringTab === 'PLANNING'
+                      ? 'PRINT PREVIEW LAPORAN MONITORING PLANNING BACKLOG'
+                      : 'PRINT PREVIEW LAPORAN MONITORING BREAKDOWN & DOWNTIME'}
                   </h3>
                   <p className="text-[10px] text-stone-400 font-sans">
                     PT BATU KALI WELANG AMPUH (ETIKA09) • Prinsip WYSIWYG
@@ -2179,7 +2483,9 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
                     PT. BATU KALI WELANG AMPUH (ETIKA09)
                   </h2>
                   <h3 className="text-xs font-bold font-mono text-amber-700">
-                    LAPORAN MONITORING UNIT BREAKDOWN &amp; REALTIME DOWNTIME ALAT BERAT
+                    {activeMonitoringTab === 'PLANNING'
+                      ? 'LAPORAN MONITORING PLANNING BACKLOG MAINTENANCE ALAT BERAT'
+                      : 'LAPORAN MONITORING UNIT BREAKDOWN & REALTIME DOWNTIME ALAT BERAT'}
                   </h3>
                   <p className="text-[9px] text-stone-600 font-mono">
                     Quarry Purwosari, Pasuruan - Jawa Timur • Dicetak: {new Date().toLocaleDateString('id-ID', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })} pk {getCurrentTimeString()} WIB
@@ -2187,24 +2493,45 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
                 </div>
 
                 {/* KPI Ringkasan */}
-                <div className="kpi-row grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs font-mono">
-                  <div className="kpi-col p-1.5 rounded border border-stone-400 bg-stone-50">
-                    <span className="kpi-label text-[9px] text-stone-600 block">TOTAL UNIT BD</span>
-                    <span className="kpi-value font-bold text-stone-900">{stats.total} Unit</span>
+                {activeMonitoringTab === 'PLANNING' ? (
+                  <div className="kpi-row grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs font-mono">
+                    <div className="kpi-col p-1.5 rounded border border-stone-400 bg-stone-50">
+                      <span className="kpi-label text-[9px] text-stone-600 block">TOTAL PLANNING BACKLOG</span>
+                      <span className="kpi-value font-bold text-stone-900">{planningStats.total} Item</span>
+                    </div>
+                    <div className="kpi-col p-1.5 rounded border border-stone-400 bg-stone-50">
+                      <span className="kpi-label text-[9px] text-emerald-700 block">SUDAH DIJADWALKAN</span>
+                      <span className="kpi-value font-bold text-emerald-800">{planningStats.scheduledCount} Item</span>
+                    </div>
+                    <div className="kpi-col p-1.5 rounded border border-stone-400 bg-stone-50">
+                      <span className="kpi-label text-[9px] text-amber-700 block">BELUM DIJADWALKAN</span>
+                      <span className="kpi-value font-bold text-amber-800">{planningStats.unscheduledCount} Item</span>
+                    </div>
+                    <div className="kpi-col p-1.5 rounded border border-stone-400 bg-stone-50">
+                      <span className="kpi-label text-[9px] text-sky-700 block">DAMPAK DOWNTIME &amp; PA</span>
+                      <span className="kpi-value font-bold text-sky-900">0 Jam (Non-BD)</span>
+                    </div>
                   </div>
-                  <div className="kpi-col p-1.5 rounded border border-stone-400 bg-stone-50">
-                    <span className="kpi-label text-[9px] text-amber-700 block">&gt; 24 JAM</span>
-                    <span className="kpi-value font-bold text-amber-800">{stats.criticalCount} Unit</span>
+                ) : (
+                  <div className="kpi-row grid grid-cols-2 sm:grid-cols-4 gap-2 text-center text-xs font-mono">
+                    <div className="kpi-col p-1.5 rounded border border-stone-400 bg-stone-50">
+                      <span className="kpi-label text-[9px] text-stone-600 block">TOTAL UNIT BD</span>
+                      <span className="kpi-value font-bold text-stone-900">{stats.total} Unit</span>
+                    </div>
+                    <div className="kpi-col p-1.5 rounded border border-stone-400 bg-stone-50">
+                      <span className="kpi-label text-[9px] text-amber-700 block">&gt; 24 JAM</span>
+                      <span className="kpi-value font-bold text-amber-800">{stats.criticalCount} Unit</span>
+                    </div>
+                    <div className="kpi-col p-1.5 rounded border border-stone-400 bg-stone-50">
+                      <span className="kpi-label text-[9px] text-rose-700 block">KRITIS (&gt; 72 JAM)</span>
+                      <span className="kpi-value font-bold text-rose-800">{stats.severeCount} Unit</span>
+                    </div>
+                    <div className="kpi-col p-1.5 rounded border border-stone-400 bg-stone-50">
+                      <span className="kpi-label text-[9px] text-blue-700 block">RATA-RATA DOWNTIME</span>
+                      <span className="kpi-value font-bold text-blue-900">{stats.avgHours} Jam</span>
+                    </div>
                   </div>
-                  <div className="kpi-col p-1.5 rounded border border-stone-400 bg-stone-50">
-                    <span className="kpi-label text-[9px] text-rose-700 block">KRITIS (&gt; 72 JAM)</span>
-                    <span className="kpi-value font-bold text-rose-800">{stats.severeCount} Unit</span>
-                  </div>
-                  <div className="kpi-col p-1.5 rounded border border-stone-400 bg-stone-50">
-                    <span className="kpi-label text-[9px] text-blue-700 block">RATA-RATA DOWNTIME</span>
-                    <span className="kpi-value font-bold text-blue-900">{stats.avgHours} Jam</span>
-                  </div>
-                </div>
+                )}
 
                 {/* Tabel Cetak */}
                 <div className="border border-stone-400 rounded overflow-x-auto">
@@ -2215,20 +2542,24 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
                         <th className="p-1.5">Unit Alat</th>
                         <th className="p-1.5 text-center w-10">Tipe</th>
                         <th className="p-1.5">No. MO</th>
-                        <th className="p-1.5">Mulai Breakdown</th>
+                        <th className="p-1.5">{activeMonitoringTab === 'PLANNING' ? 'Tgl Temuan' : 'Mulai Breakdown'}</th>
                         <th className="p-1.5">Komponen &amp; Problem</th>
                         <th className="p-1.5">Pekerjaan Terakhir</th>
                         <th className="p-1.5">PIC Mekanik</th>
-                        <th className="p-1.5">Downtime</th>
+                        <th className="p-1.5">{activeMonitoringTab === 'PLANNING' ? 'Rencana Eksekusi' : 'Downtime'}</th>
                         <th className="p-1.5">Status</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-stone-300 text-[10px] font-mono">
                       {sortedBreakdowns.map((b, idx) => {
-                        const dt = calculateDowntime(b.tanggal, b.jamBreakdown);
+                        const dt = getDowntimeForRecord(b);
                         const latest = getLatestBreakdownUpdate(b);
                         const isExpanded = expandedMoIds.has(b.id);
                         const sortedUpdates = getSortedUpdates(b);
+                        const tipeRaw = (b.breakdownType || 'UNSCHEDULE').toUpperCase().trim();
+                        const tipeLabel = tipeRaw === 'SCHEDULE' ? 'SC' : tipeRaw === 'ACCIDENT' ? 'Acc' : tipeRaw === 'BACKLOG' ? 'BL' : 'Uns';
+                        const startD = activeMonitoringTab === 'PLANNING' ? b.tanggal : (b.executionStartDate || b.tanggal);
+                        const startT = activeMonitoringTab === 'PLANNING' ? (b.jamBreakdown || '-') : (b.executionStartTime || b.jamBreakdown || '-');
 
                         return (
                           <React.Fragment key={`prn_${b.id}`}>
@@ -2239,14 +2570,14 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
                               </td>
                               <td className="p-1.5 text-center">
                                 <span className="badge">
-                                  {b.breakdownType === 'SCHEDULE' ? 'SC' : b.breakdownType === 'ACCIDENT' ? 'Acc' : 'Uns'}
+                                  {tipeLabel}
                                 </span>
                               </td>
                               <td className="p-1.5 font-bold text-stone-900">
                                 {b.noMaintenanceOrder || b.noNotifikasi}
                               </td>
                               <td className="p-1.5">
-                                {b.tanggal} pk {b.jamBreakdown || '-'}
+                                {startD} pk {startT}
                               </td>
                               <td className="p-1.5 font-sans">
                                 <strong>[{b.component || 'Other'}]</strong> {b.detailProblem || '-'}
@@ -2258,7 +2589,9 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
                                 {[latest?.pic1, latest?.pic2, latest?.pic3].filter(Boolean).join(', ') || '-'}
                               </td>
                               <td className="p-1.5 font-bold text-stone-900">
-                                {dt.formatted}
+                                {activeMonitoringTab === 'PLANNING'
+                                  ? (b.plannedExecutionDate || 'Belum Dijadwalkan')
+                                  : dt.formatted}
                               </td>
                               <td className="p-1.5 font-bold">
                                 {latest?.statusUnit || b.statusUnit || 'BREAKDOWN'}
@@ -2499,7 +2832,7 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
                           moRef,
                           mergedParts: mergedPartsForPrint,
                           sortedUpdates: getSortedUpdates(liveRecord),
-                          downtimeFormatted: calculateDowntime(liveRecord.tanggal, liveRecord.jamBreakdown).formatted,
+                          downtimeFormatted: getDowntimeForRecord(liveRecord).formatted,
                           signatories,
                           currentTimeStr: getCurrentTimeString(),
                         });
@@ -2529,7 +2862,7 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
                         moRef,
                         mergedParts: mergedPartsForPrint,
                         sortedUpdates: getSortedUpdates(liveRecord),
-                        downtimeFormatted: calculateDowntime(liveRecord.tanggal, liveRecord.jamBreakdown).formatted,
+                        downtimeFormatted: getDowntimeForRecord(liveRecord).formatted,
                         signatories,
                         currentTimeStr: getCurrentTimeString(),
                       });
@@ -2590,8 +2923,12 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
                       <span className="font-bold text-stone-900">{liveRecord.breakdownType || 'UNSCHEDULE'} • {liveRecord.statusUnit || 'BREAKDOWN'}</span>
                     </div>
                     <div>
-                      <span className="text-stone-600 block text-[9px]">WAKTU BREAKDOWN</span>
-                      <span className="font-bold text-stone-900">{liveRecord.tanggal} pk {liveRecord.jamBreakdown || '-'}</span>
+                      <span className="text-stone-600 block text-[9px]">
+                        {getEffectiveStatus(liveRecord) === 'PLANNING' ? 'TANGGAL TEMUAN' : 'WAKTU BREAKDOWN'}
+                      </span>
+                      <span className="font-bold text-stone-900">
+                        {liveRecord.executionStartDate || liveRecord.tanggal} pk {liveRecord.executionStartTime || liveRecord.jamBreakdown || '-'}
+                      </span>
                     </div>
                     <div className="col-span-2">
                       <span className="text-stone-600 block text-[9px]">KOMPONEN &amp; PROBLEM AWAL</span>
@@ -2599,8 +2936,20 @@ export const ActiveBreakdownMonitoringSubView: React.FC<ActiveBreakdownMonitorin
                     </div>
                     <div className="col-span-2">
                       <span className="text-stone-600 block text-[9px]">DOWNTIME BERJALAN</span>
-                      <span className="font-bold text-amber-800">{calculateDowntime(liveRecord.tanggal, liveRecord.jamBreakdown).formatted}</span>
+                      <span className="font-bold text-amber-800">{getDowntimeForRecord(liveRecord).formatted}</span>
                     </div>
+                    {(liveRecord.breakdownType === 'BACKLOG' || liveRecord.plannedExecutionDate) && (
+                      <>
+                        <div className="col-span-2">
+                          <span className="text-stone-600 block text-[9px]">RENCANA TGL EKSEKUSI</span>
+                          <span className="font-bold text-sky-800">{liveRecord.plannedExecutionDate || 'Belum Dijadwalkan'}</span>
+                        </div>
+                        <div className="col-span-2">
+                          <span className="text-stone-600 block text-[9px]">TGL TEMUAN BACKLOG</span>
+                          <span className="font-bold text-stone-900">{liveRecord.tanggal} pk {liveRecord.jamBreakdown || '-'}</span>
+                        </div>
+                      </>
+                    )}
                   </div>
 
                   {/* Daftar Kebutuhan Spare Part & Jasa Perbaikan */}
