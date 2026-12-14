@@ -1504,7 +1504,9 @@ export interface RplPackage {
 export interface FuelConsumptionStandardEntry {
   jenisUnit: string;
   modelUnit?: string; // Model unit spesifik (mis. PC200-8, 320D, FM 260). Kosong = default Jenis Unit
-  maxLtrPerHm: number; // Batas wajar maksimal pemakaian solar (Liter / HM)
+  maxLtrPerHm?: number; // Batas wajar maksimal pemakaian solar (Liter / HM) - opsional jika memakai range S-Mode / H-Mode
+  sModeRange?: string; // Range konsumsi standar S-Mode (mis. "38-42" Ltr/HM)
+  hModeRange?: string; // Range konsumsi standar H-Mode (mis. "44-48" Ltr/HM)
   catatan?: string;
   updatedAt?: string;
   updatedBy?: string;

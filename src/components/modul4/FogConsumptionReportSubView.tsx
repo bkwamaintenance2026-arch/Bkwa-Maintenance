@@ -24,6 +24,7 @@ import {
   saveFuelConsumptionStandards,
   normalizeJenisUnitKey,
   makeFuelStandardStorageKey,
+  parseFuelModeRange,
   isDeveloper,
   canUserExportModule,
   canUserPrintPreviewModule,
@@ -103,11 +104,26 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
   );
   const [showStandardsModal, setShowStandardsModal] = useState(false);
   const [standardsModalSearch, setStandardsModalSearch] = useState('');
+  const [modalFilterJenis, setModalFilterJenis] = useState<string>('ALL');
+  const [modalFilterModel, setModalFilterModel] = useState<string>('ALL');
   const [newCustomJenis, setNewCustomJenis] = useState('');
   const [newCustomModel, setNewCustomModel] = useState('');
+  const [newCustomManualModel, setNewCustomManualModel] = useState('');
+  const [newCustomSMode, setNewCustomSMode] = useState('');
+  const [newCustomHMode, setNewCustomHMode] = useState('');
   const [newCustomVal, setNewCustomVal] = useState('');
   const [draftStandards, setDraftStandards] = useState<
-    Record<string, { jenisUnit: string; modelUnit?: string; value: string; catatan: string }>
+    Record<
+      string,
+      {
+        jenisUnit: string;
+        modelUnit?: string;
+        value: string;
+        sModeRange: string;
+        hModeRange: string;
+        catatan: string;
+      }
+    >
   >({});
   const [standardsFeedback, setStandardsFeedback] = useState<{
     type: 'success' | 'error';
@@ -360,18 +376,115 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
       .sort((a, b) => a.jenisLabel.localeCompare(b.jenisLabel, 'id'));
   }, [units, matrix.distinctJenisUnits, standards]);
 
+  // Daftar pilihan dropdown Jenis & Model Unit (mengikuti Modul 1 & standar tersimpan, seperti Modul 3)
+  const modalJenisOptions = useMemo(() => {
+    const FALLBACK_JENIS = [
+      'EXCAVATOR',
+      'DUMP TRUCK',
+      'WHEEL LOADER',
+      'BULLDOZER',
+      'MOTOR GRADER',
+      'VIBRO COMPACTOR',
+      'STONE CRUSHER',
+      'GENSET',
+      'WATER TRUCK',
+      'FUEL TRUCK',
+      'CRANE',
+      'FORKLIFT',
+      'LIGHT VEHICLE',
+    ];
+    const seen = new Map<string, string>();
+    const pushJenis = (raw?: string) => {
+      const clean = (raw || '').trim();
+      if (!clean) return;
+      const key = normalizeJenisUnitKey(clean);
+      if (!seen.has(key)) seen.set(key, clean);
+    };
+    units.forEach((u) => pushJenis(u.jenis));
+    jenisModelGroups.forEach((g) => pushJenis(g.jenisLabel));
+    (Object.values(draftStandards) as Array<{ jenisUnit: string }>).forEach((d) =>
+      pushJenis(d.jenisUnit)
+    );
+    if (seen.size === 0) {
+      FALLBACK_JENIS.forEach((j) => pushJenis(j));
+    }
+    return Array.from(seen.values()).sort((a, b) => a.localeCompare(b, 'id'));
+  }, [units, jenisModelGroups, draftStandards]);
+
+  const getModelsForJenis = (jenisLabel: string): string[] => {
+    const normJ = normalizeJenisUnitKey(jenisLabel);
+    const seen = new Map<string, string>();
+    const pushModel = (raw?: string) => {
+      const clean = (raw || '').trim();
+      if (!clean || clean === '-') return;
+      const key = normalizeJenisUnitKey(clean);
+      if (!seen.has(key)) seen.set(key, clean);
+    };
+    units.forEach((u) => {
+      if (!normJ || jenisLabel === 'ALL' || normalizeJenisUnitKey(u.jenis) === normJ) {
+        pushModel(u.modelUnit);
+      }
+    });
+    jenisModelGroups.forEach((g) => {
+      if (!normJ || jenisLabel === 'ALL' || g.jenisKey === normJ) {
+        g.modelList.forEach((m) => pushModel(m.modelUnit));
+      }
+    });
+    (Object.values(draftStandards) as Array<{ jenisUnit: string; modelUnit?: string }>).forEach(
+      (d) => {
+        if (
+          d.modelUnit &&
+          (!normJ || jenisLabel === 'ALL' || normalizeJenisUnitKey(d.jenisUnit) === normJ)
+        ) {
+          pushModel(d.modelUnit);
+        }
+      }
+    );
+    return Array.from(seen.values()).sort((a, b) => a.localeCompare(b, 'id'));
+  };
+
+  const modalFilterModelOptions = useMemo(
+    () => getModelsForJenis(modalFilterJenis),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [modalFilterJenis, units, jenisModelGroups, draftStandards]
+  );
+
+  const newCustomModelOptions = useMemo(
+    () => getModelsForJenis(newCustomJenis),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [newCustomJenis, units, jenisModelGroups, draftStandards]
+  );
+
+  useEffect(() => {
+    if (modalFilterModel !== 'ALL' && !modalFilterModelOptions.includes(modalFilterModel)) {
+      setModalFilterModel('ALL');
+    }
+  }, [modalFilterJenis, modalFilterModelOptions, modalFilterModel]);
+
   const handleOpenStandardsModal = () => {
     if (!isDev) return;
     const nextDraft: Record<
       string,
-      { jenisUnit: string; modelUnit?: string; value: string; catatan: string }
+      {
+        jenisUnit: string;
+        modelUnit?: string;
+        value: string;
+        sModeRange: string;
+        hModeRange: string;
+        catatan: string;
+      }
     > = {};
 
     jenisModelGroups.forEach((grp) => {
       const existingJenis = standards[grp.jenisKey];
       nextDraft[grp.jenisKey] = {
         jenisUnit: existingJenis?.jenisUnit || grp.jenisLabel,
-        value: existingJenis ? String(existingJenis.maxLtrPerHm) : '',
+        value:
+          existingJenis && existingJenis.maxLtrPerHm && existingJenis.maxLtrPerHm > 0
+            ? String(existingJenis.maxLtrPerHm)
+            : '',
+        sModeRange: existingJenis?.sModeRange || '',
+        hModeRange: existingJenis?.hModeRange || '',
         catatan: existingJenis?.catatan || '',
       };
 
@@ -380,37 +493,114 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
         nextDraft[m.key] = {
           jenisUnit: existingModel?.jenisUnit || m.jenisUnit,
           modelUnit: existingModel?.modelUnit || m.modelUnit,
-          value: existingModel ? String(existingModel.maxLtrPerHm) : '',
+          value:
+            existingModel && existingModel.maxLtrPerHm && existingModel.maxLtrPerHm > 0
+              ? String(existingModel.maxLtrPerHm)
+              : '',
+          sModeRange: existingModel?.sModeRange || '',
+          hModeRange: existingModel?.hModeRange || '',
           catatan: existingModel?.catatan || '',
         };
       });
     });
 
+    const firstJenis = jenisModelGroups[0]?.jenisLabel || modalJenisOptions[0] || '';
     setDraftStandards(nextDraft);
     setStandardsModalSearch('');
-    setNewCustomJenis(jenisModelGroups[0]?.jenisLabel || '');
+    setModalFilterJenis('ALL');
+    setModalFilterModel('ALL');
+    setNewCustomJenis(firstJenis);
     setNewCustomModel('');
+    setNewCustomManualModel('');
+    setNewCustomSMode('');
+    setNewCustomHMode('');
     setNewCustomVal('');
     setStandardsFeedback(null);
     setShowStandardsModal(true);
   };
 
+  const handleSelectQuickJenis = (jenisVal: string) => {
+    setNewCustomJenis(jenisVal);
+    setNewCustomModel('');
+    setNewCustomManualModel('');
+    const jKey = normalizeJenisUnitKey(jenisVal);
+    const existing = draftStandards[jKey];
+    setNewCustomSMode(existing?.sModeRange || '');
+    setNewCustomHMode(existing?.hModeRange || '');
+    setNewCustomVal(existing?.value || '');
+  };
+
+  const handleSelectQuickModel = (modelVal: string) => {
+    setNewCustomModel(modelVal);
+    if (modelVal === '__CUSTOM__') {
+      setNewCustomManualModel('');
+      setNewCustomSMode('');
+      setNewCustomHMode('');
+      setNewCustomVal('');
+      return;
+    }
+    setNewCustomManualModel('');
+    if (!newCustomJenis.trim()) return;
+    const key = modelVal
+      ? makeFuelStandardStorageKey(newCustomJenis, modelVal)
+      : normalizeJenisUnitKey(newCustomJenis);
+    const existing = draftStandards[key];
+    setNewCustomSMode(existing?.sModeRange || '');
+    setNewCustomHMode(existing?.hModeRange || '');
+    setNewCustomVal(existing?.value || '');
+  };
+
   const handleAddCustomModelDraft = () => {
     const jenisClean = newCustomJenis.trim();
-    const modelClean = newCustomModel.trim();
-    if (!jenisClean || !modelClean) return;
-    const key = makeFuelStandardStorageKey(jenisClean, modelClean);
+    const resolvedModel =
+      newCustomModel === '__CUSTOM__'
+        ? newCustomManualModel.trim()
+        : newCustomModel.trim();
+    if (!jenisClean) return;
+
+    const sClean = newCustomSMode.trim();
+    const hClean = newCustomHMode.trim();
     const valClean = newCustomVal.trim();
+
+    if (sClean && !parseFuelModeRange(sClean)) {
+      setStandardsFeedback({
+        type: 'error',
+        text: 'Format S-Mode harus berupa angka atau range seperti "38-42".',
+      });
+      return;
+    }
+    if (hClean && !parseFuelModeRange(hClean)) {
+      setStandardsFeedback({
+        type: 'error',
+        text: 'Format H-Mode harus berupa angka atau range seperti "44-48".',
+      });
+      return;
+    }
+
+    const key = resolvedModel
+      ? makeFuelStandardStorageKey(jenisClean, resolvedModel)
+      : normalizeJenisUnitKey(jenisClean);
+
     setDraftStandards((prev) => ({
       ...prev,
       [key]: {
         jenisUnit: jenisClean,
-        modelUnit: modelClean,
+        ...(resolvedModel ? { modelUnit: resolvedModel } : {}),
         value: valClean || prev[key]?.value || '',
+        sModeRange: sClean || prev[key]?.sModeRange || '',
+        hModeRange: hClean || prev[key]?.hModeRange || '',
         catatan: prev[key]?.catatan || '',
       },
     }));
+
+    // Otomatis fokuskan filter daftar jika diinginkan tidak hilang
+    setModalFilterJenis(jenisClean);
+    setModalFilterModel(resolvedModel || 'ALL');
+    setStandardsFeedback(null);
     setNewCustomModel('');
+    setNewCustomManualModel('');
+    setNewCustomSMode('');
+    setNewCustomHMode('');
     setNewCustomVal('');
   };
 
@@ -422,24 +612,54 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
     const now = new Date().toISOString();
     const updater = currentUser.fullName || currentUser.username || 'Developer';
 
-    (
-      Object.entries(draftStandards) as [
-        string,
-        { jenisUnit: string; modelUnit?: string; value: string; catatan: string },
-      ][]
-    ).forEach(([key, entry]) => {
-      const num = Number(String(entry.value).replace(',', '.'));
-      if (!Number.isNaN(num) && num > 0) {
+    for (const [key, entry] of Object.entries(draftStandards) as [
+      string,
+      {
+        jenisUnit: string;
+        modelUnit?: string;
+        value: string;
+        sModeRange: string;
+        hModeRange: string;
+        catatan: string;
+      },
+    ][]) {
+      const sRaw = (entry.sModeRange || '').trim();
+      const hRaw = (entry.hModeRange || '').trim();
+      const valRaw = String(entry.value || '').trim();
+
+      if (sRaw && !parseFuelModeRange(sRaw)) {
+        setStandardsFeedback({
+          type: 'error',
+          text: `Format range S-Mode untuk "${entry.modelUnit || entry.jenisUnit}" tidak valid. Gunakan format seperti "38-42".`,
+        });
+        return;
+      }
+      if (hRaw && !parseFuelModeRange(hRaw)) {
+        setStandardsFeedback({
+          type: 'error',
+          text: `Format range H-Mode untuk "${entry.modelUnit || entry.jenisUnit}" tidak valid. Gunakan format seperti "44-48".`,
+        });
+        return;
+      }
+
+      const num = valRaw ? Number(valRaw.replace(',', '.')) : NaN;
+      const hasExplicitMax = Number.isFinite(num) && num > 0;
+      const sParsed = sRaw ? parseFuelModeRange(sRaw) : null;
+      const hParsed = hRaw ? parseFuelModeRange(hRaw) : null;
+
+      if (hasExplicitMax || sParsed || hParsed) {
         toSave[key] = {
           jenisUnit: entry.jenisUnit,
           ...(entry.modelUnit ? { modelUnit: entry.modelUnit } : {}),
-          maxLtrPerHm: Number(num.toFixed(2)),
+          ...(hasExplicitMax ? { maxLtrPerHm: Number(num.toFixed(2)) } : {}),
+          ...(sParsed ? { sModeRange: sParsed.normalized } : {}),
+          ...(hParsed ? { hModeRange: hParsed.normalized } : {}),
           catatan: entry.catatan.trim() || undefined,
           updatedAt: now,
           updatedBy: updater,
         };
       }
-    });
+    }
 
     const res = saveFuelConsumptionStandards(toSave, currentUser);
     if (res.success) {
@@ -520,6 +740,8 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
             'Selisih HM',
             'Qty Isi Terakhir (Ltr)',
             'Aktual Konsumsi (Ltr/HM)',
+            'Standar S-Mode (Ltr/HM)',
+            'Standar H-Mode (Ltr/HM)',
             'Standar Maks (Ltr/HM)',
             'Acuan Standar',
             'Status Evaluasi',
@@ -561,6 +783,8 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
               r.lastDeltaHm ?? '',
               r.lastFillQty ?? '',
               r.actualConsumption !== null ? r.actualConsumption.toFixed(2) : '',
+              r.standardSModeRange || '-',
+              r.standardHModeRange || '-',
               r.standardLimit !== null ? r.standardLimit.toFixed(2) : '',
               r.standardSource === 'MODEL' ? 'Per Model' : r.standardSource === 'JENIS' ? 'Default Jenis' : '-',
               formatConsumptionStatusLabel(r.status),
@@ -1211,6 +1435,14 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
                       Aktual
                       <div className="text-[9px] font-normal text-stone-400">(Ltr / HM)</div>
                     </th>
+                    <th className="px-3 py-2.5 border-l border-stone-800 bg-stone-950 text-center min-w-[84px] whitespace-nowrap text-sky-300">
+                      S-Mode
+                      <div className="text-[9px] font-normal text-stone-400">(Range L/HM)</div>
+                    </th>
+                    <th className="px-3 py-2.5 border-l border-stone-800 bg-stone-950 text-center min-w-[84px] whitespace-nowrap text-amber-300">
+                      H-Mode
+                      <div className="text-[9px] font-normal text-stone-400">(Range L/HM)</div>
+                    </th>
                     <th className="px-3 py-2.5 border-l border-stone-800 bg-stone-950 text-right min-w-[96px] whitespace-nowrap text-blue-300">
                       Standar
                       <div className="text-[9px] font-normal text-stone-400">(Maks Ltr/HM)</div>
@@ -1239,7 +1471,7 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
               {matrix.rows.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={matrix.dateColumns.length + (category === 'FUEL' ? 9 : 7)}
+                    colSpan={matrix.dateColumns.length + (category === 'FUEL' ? 11 : 7)}
                     className="py-12 text-center text-stone-400 font-mono"
                   >
                     <div className="space-y-2">
@@ -1393,6 +1625,14 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
                           {row.actualConsumption !== null ? row.actualConsumption.toFixed(2) : '-'}
                         </td>
 
+                        <td className="px-3 py-2 border-l border-stone-800 text-center font-mono tabular-nums text-sky-300 font-bold whitespace-nowrap bg-stone-950/30">
+                          {row.standardSModeRange || <span className="text-stone-600 font-normal">-</span>}
+                        </td>
+
+                        <td className="px-3 py-2 border-l border-stone-800 text-center font-mono tabular-nums text-amber-300 font-bold whitespace-nowrap bg-stone-950/30">
+                          {row.standardHModeRange || <span className="text-stone-600 font-normal">-</span>}
+                        </td>
+
                         <td className="px-3 py-2 border-l border-stone-800 text-right font-mono tabular-nums text-blue-300 font-bold whitespace-nowrap bg-stone-950/40">
                           <div>{row.standardLimit !== null ? row.standardLimit.toFixed(2) : '-'}</div>
                           {row.standardSource && (
@@ -1438,7 +1678,7 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
       {/* ========================================================================= */}
       {showStandardsModal && isDev && (
         <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-2 sm:p-4 bg-black/80 backdrop-blur-sm overflow-y-auto overscroll-contain">
-          <div className="bg-stone-900 border border-stone-800 rounded-2xl sm:rounded-3xl w-full max-w-3xl shadow-2xl overflow-hidden max-h-[92dvh] flex flex-col my-auto">
+          <div className="bg-stone-900 border border-stone-800 rounded-2xl sm:rounded-3xl w-full max-w-5xl shadow-2xl overflow-hidden max-h-[92dvh] flex flex-col my-auto">
             <div className="shrink-0 flex items-center justify-between p-4 border-b border-stone-800 bg-stone-950">
               <div className="flex items-center gap-2 min-w-0">
                 <SlidersHorizontal className="w-4 h-4 text-amber-400 shrink-0" />
@@ -1458,10 +1698,12 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
             <form onSubmit={handleSaveStandards} className="flex flex-col flex-1 min-h-0">
               <div className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-4 text-xs">
                 <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-[11px] leading-relaxed">
-                  Atur batas maksimal wajar konsumsi solar (<strong>Liter per HM</strong>) berdasarkan{' '}
-                  <strong>Model Unit</strong> (mis. PC200-8, 320D, WA380). Sistem otomatis memprioritaskan{' '}
-                  <strong>Standar Model Unit</strong>; jika model tertentu belum diisi atau unit belum memiliki
-                  model, sistem memakai nilai <strong>Default Jenis Unit</strong>.
+                  Atur standar konsumsi solar (<strong>Liter per HM</strong>) berdasarkan{' '}
+                  <strong>Jenis Unit</strong> &amp; <strong>Model Unit</strong> (referensi Modul 1 Master Aset),
+                  termasuk range <strong>S-Mode</strong> dan <strong>H-Mode</strong> (mis.{' '}
+                  <span className="font-mono font-bold text-amber-300">38-42</span>). Jika kolom{' '}
+                  <strong>Maks (Ltr/HM)</strong> dikosongkan, sistem otomatis memakai batas atas dari{' '}
+                  <strong>H-Mode</strong> (atau <strong>S-Mode</strong>).
                 </div>
 
                 {standardsFeedback && (
@@ -1476,76 +1718,195 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
                   </div>
                 )}
 
-                {/* Cari Cepat & Tambah Model Manual */}
-                <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end p-3 rounded-xl bg-stone-950 border border-stone-800">
-                  <div className="md:col-span-4">
-                    <label className="block text-[10px] font-mono text-stone-400 mb-1">
-                      Cari Jenis / Model di Daftar
-                    </label>
-                    <div className="relative">
-                      <input
-                        type="text"
-                        value={standardsModalSearch}
-                        onChange={(e) => setStandardsModalSearch(e.target.value)}
-                        placeholder="Ketik PC200, Excavator..."
-                        className="w-full bg-stone-900 border border-stone-700 rounded-lg pl-7 pr-2.5 py-1.5 text-xs font-mono text-stone-200 focus:outline-none focus:border-amber-500"
-                      />
-                      <Search className="w-3.5 h-3.5 text-stone-500 absolute left-2 top-2 pointer-events-none" />
+                {/* Filter Daftar + Tambah / Atur Cepat via Dropdown Jenis & Model (Reff Modul 1 & Modul 3) */}
+                <div className="space-y-3 p-3.5 rounded-xl bg-stone-950 border border-stone-800">
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
+                    <div className="md:col-span-4">
+                      <label className="block text-[10px] font-mono font-bold uppercase text-amber-400 mb-1">
+                        Filter Jenis Unit (Reff Modul 1)
+                      </label>
+                      <select
+                        value={modalFilterJenis}
+                        onChange={(e) => setModalFilterJenis(e.target.value)}
+                        className="w-full bg-stone-900 border border-stone-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-stone-200 focus:outline-none focus:border-amber-500 cursor-pointer"
+                      >
+                        <option value="ALL">Semua Jenis Unit ({modalJenisOptions.length})</option>
+                        {modalJenisOptions.map((j) => (
+                          <option key={j} value={j}>
+                            {j}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="md:col-span-4">
+                      <label className="block text-[10px] font-mono font-bold uppercase text-amber-400 mb-1">
+                        Filter Model Unit (Reff Modul 1)
+                      </label>
+                      <select
+                        value={modalFilterModel}
+                        onChange={(e) => setModalFilterModel(e.target.value)}
+                        className="w-full bg-stone-900 border border-stone-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-stone-200 focus:outline-none focus:border-amber-500 cursor-pointer"
+                      >
+                        <option value="ALL">Semua Model Unit ({modalFilterModelOptions.length})</option>
+                        {modalFilterModelOptions.map((m) => (
+                          <option key={m} value={m}>
+                            {m}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="md:col-span-4">
+                      <label className="block text-[10px] font-mono text-stone-400 mb-1">
+                        Cari Cepat di Daftar
+                      </label>
+                      <div className="relative">
+                        <input
+                          type="text"
+                          value={standardsModalSearch}
+                          onChange={(e) => setStandardsModalSearch(e.target.value)}
+                          placeholder="Ketik PC200, Excavator..."
+                          className="w-full bg-stone-900 border border-stone-700 rounded-lg pl-7 pr-7 py-1.5 text-xs font-mono text-stone-200 focus:outline-none focus:border-amber-500"
+                        />
+                        <Search className="w-3.5 h-3.5 text-stone-500 absolute left-2 top-2 pointer-events-none" />
+                        {(standardsModalSearch || modalFilterJenis !== 'ALL' || modalFilterModel !== 'ALL') && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setStandardsModalSearch('');
+                              setModalFilterJenis('ALL');
+                              setModalFilterModel('ALL');
+                            }}
+                            title="Reset filter daftar"
+                            className="absolute right-2 top-2 text-stone-400 hover:text-amber-400"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
                   </div>
 
-                  <div className="md:col-span-3">
-                    <label className="block text-[10px] font-mono text-stone-400 mb-1">
-                      Tambah Model Manual: Jenis
-                    </label>
-                    <input
-                      type="text"
-                      value={newCustomJenis}
-                      onChange={(e) => setNewCustomJenis(e.target.value)}
-                      placeholder="Mis. Excavator"
-                      className="w-full bg-stone-900 border border-stone-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-stone-200 focus:outline-none focus:border-amber-500"
-                    />
-                  </div>
+                  <div className="pt-2.5 border-t border-stone-800/80">
+                    <div className="text-[10px] font-mono font-bold uppercase text-stone-400 mb-2">
+                      Pilih / Tambah Standar per Jenis &amp; Model Unit
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-end">
+                      <div className="md:col-span-3">
+                        <label className="block text-[10px] font-mono text-stone-400 mb-1">
+                          Jenis Unit (Reff Modul 1)
+                        </label>
+                        <select
+                          value={newCustomJenis}
+                          onChange={(e) => handleSelectQuickJenis(e.target.value)}
+                          className="w-full bg-stone-900 border border-stone-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-stone-200 focus:outline-none focus:border-amber-500 cursor-pointer"
+                        >
+                          <option value="">-- Pilih Jenis Unit --</option>
+                          {modalJenisOptions.map((j) => (
+                            <option key={j} value={j}>
+                              {j}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
 
-                  <div className="md:col-span-3">
-                    <label className="block text-[10px] font-mono text-stone-400 mb-1">
-                      Nama Model Unit
-                    </label>
-                    <input
-                      type="text"
-                      value={newCustomModel}
-                      onChange={(e) => setNewCustomModel(e.target.value)}
-                      placeholder="Mis. PC300-8"
-                      className="w-full bg-stone-900 border border-stone-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-stone-200 focus:outline-none focus:border-amber-500"
-                    />
-                  </div>
+                      <div className="md:col-span-3">
+                        <label className="block text-[10px] font-mono text-stone-400 mb-1">
+                          Model Unit (Reff Modul 1)
+                        </label>
+                        <select
+                          value={newCustomModel}
+                          onChange={(e) => handleSelectQuickModel(e.target.value)}
+                          disabled={!newCustomJenis}
+                          className="w-full bg-stone-900 border border-stone-700 rounded-lg px-2.5 py-1.5 text-xs font-mono text-stone-200 disabled:opacity-50 focus:outline-none focus:border-amber-500 cursor-pointer"
+                        >
+                          <option value="">-- Default Jenis (Semua Model) --</option>
+                          {newCustomModelOptions.map((m) => (
+                            <option key={m} value={m}>
+                              {m}
+                            </option>
+                          ))}
+                          <option value="__CUSTOM__">+ Input Model Manual Baru...</option>
+                        </select>
+                        {newCustomModel === '__CUSTOM__' && (
+                          <input
+                            type="text"
+                            value={newCustomManualModel}
+                            onChange={(e) => setNewCustomManualModel(e.target.value)}
+                            placeholder="Ketik nama model baru (mis. PC300-8)"
+                            className="mt-1.5 w-full bg-stone-900 border border-amber-500/60 rounded-lg px-2.5 py-1.5 text-xs font-mono text-amber-200 focus:outline-none focus:border-amber-400"
+                          />
+                        )}
+                      </div>
 
-                  <div className="md:col-span-2 flex gap-1.5">
-                    <input
-                      type="number"
-                      step="0.1"
-                      min="0"
-                      value={newCustomVal}
-                      onChange={(e) => setNewCustomVal(e.target.value)}
-                      placeholder="L/HM"
-                      className="w-full bg-stone-900 border border-stone-700 rounded-lg px-2 py-1.5 text-xs font-mono text-amber-300 focus:outline-none focus:border-amber-500"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleAddCustomModelDraft}
-                      disabled={!newCustomJenis.trim() || !newCustomModel.trim()}
-                      className="px-2.5 py-1.5 rounded-lg bg-stone-800 hover:bg-stone-700 disabled:opacity-40 text-amber-400 font-mono font-bold text-xs shrink-0"
-                    >
-                      +
-                    </button>
+                      <div className="md:col-span-2">
+                        <label className="block text-[10px] font-mono text-sky-400 mb-1">
+                          S-Mode (Range)
+                        </label>
+                        <input
+                          type="text"
+                          value={newCustomSMode}
+                          onChange={(e) => setNewCustomSMode(e.target.value)}
+                          placeholder="Mis. 38-42"
+                          className="w-full bg-stone-900 border border-stone-700 rounded-lg px-2.5 py-1.5 text-xs font-mono tabular-nums text-sky-300 focus:outline-none focus:border-sky-400"
+                        />
+                      </div>
+
+                      <div className="md:col-span-2">
+                        <label className="block text-[10px] font-mono text-amber-400 mb-1">
+                          H-Mode (Range)
+                        </label>
+                        <input
+                          type="text"
+                          value={newCustomHMode}
+                          onChange={(e) => setNewCustomHMode(e.target.value)}
+                          placeholder="Mis. 44-48"
+                          className="w-full bg-stone-900 border border-stone-700 rounded-lg px-2.5 py-1.5 text-xs font-mono tabular-nums text-amber-300 focus:outline-none focus:border-amber-500"
+                        />
+                      </div>
+
+                      <div className="md:col-span-2 flex gap-1.5 items-end">
+                        <div className="flex-1 min-w-0">
+                          <label className="block text-[10px] font-mono text-stone-400 mb-1">
+                            Maks (L/HM)
+                          </label>
+                          <input
+                            type="number"
+                            step="0.1"
+                            min="0"
+                            value={newCustomVal}
+                            onChange={(e) => setNewCustomVal(e.target.value)}
+                            placeholder="Auto"
+                            className="w-full bg-stone-900 border border-stone-700 rounded-lg px-2 py-1.5 text-xs font-mono tabular-nums text-blue-300 focus:outline-none focus:border-amber-500"
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={handleAddCustomModelDraft}
+                          disabled={
+                            !newCustomJenis.trim() ||
+                            (newCustomModel === '__CUSTOM__' && !newCustomManualModel.trim())
+                          }
+                          title="Tambahkan atau perbarui aturan di daftar"
+                          className="px-3 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-stone-950 font-mono font-black text-xs shrink-0 whitespace-nowrap"
+                        >
+                          + Terapkan
+                        </button>
+                      </div>
+                    </div>
                   </div>
                 </div>
 
-                {/* Daftar Grouped Jenis Unit -> Model Unit (termasuk model manual yang baru ditambahkan ke draft) */}
+                {/* Daftar Grouped Jenis Unit -> Model Unit */}
                 <div className="space-y-3">
                   {(() => {
                     const qMod = standardsModalSearch.trim().toLowerCase();
-                    // Gabungkan model yang baru ditambahkan lewat form manual
+                    const filterJKey =
+                      modalFilterJenis !== 'ALL' ? normalizeJenisUnitKey(modalFilterJenis) : '';
+                    const filterMKey =
+                      modalFilterModel !== 'ALL' ? normalizeJenisUnitKey(modalFilterModel) : '';
+
                     const mergedGroups = new Map<
                       string,
                       {
@@ -1588,7 +1949,14 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
                     (
                       Object.entries(draftStandards) as [
                         string,
-                        { jenisUnit: string; modelUnit?: string; value: string; catatan: string },
+                        {
+                          jenisUnit: string;
+                          modelUnit?: string;
+                          value: string;
+                          sModeRange: string;
+                          hModeRange: string;
+                          catatan: string;
+                        },
                       ][]
                     ).forEach(([k, entry]) => {
                       const jKey = normalizeJenisUnitKey(entry.jenisUnit);
@@ -1613,23 +1981,38 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
                     });
 
                     const groupArr = Array.from(mergedGroups.values())
-                      .map((g) => ({
-                        ...g,
-                        modelList: Array.from(g.models.values()).sort((a, b) =>
+                      .filter((g) => !filterJKey || g.jenisKey === filterJKey)
+                      .map((g) => {
+                        const allModels = Array.from(g.models.values()).sort((a, b) =>
                           a.modelUnit.localeCompare(b.modelUnit, 'id')
-                        ),
-                      }))
+                        );
+                        const visibleModels = allModels.filter((m) => {
+                          if (filterMKey && normalizeJenisUnitKey(m.modelUnit) !== filterMKey) {
+                            return false;
+                          }
+                          if (qMod && !g.jenisLabel.toLowerCase().includes(qMod)) {
+                            return m.modelUnit.toLowerCase().includes(qMod);
+                          }
+                          return true;
+                        });
+                        return {
+                          ...g,
+                          modelList: visibleModels,
+                          totalModelCount: allModels.length,
+                        };
+                      })
                       .filter((g) => {
+                        if (filterMKey && g.modelList.length === 0) return false;
                         if (!qMod) return true;
                         if (g.jenisLabel.toLowerCase().includes(qMod)) return true;
-                        return g.modelList.some((m) => m.modelUnit.toLowerCase().includes(qMod));
+                        return g.modelList.length > 0;
                       })
                       .sort((a, b) => a.jenisLabel.localeCompare(b.jenisLabel, 'id'));
 
                     if (groupArr.length === 0) {
                       return (
                         <div className="p-6 text-center rounded-xl bg-stone-950 border border-stone-800 text-stone-400 font-mono">
-                          Tidak ada Jenis atau Model Unit yang cocok dengan pencarian.
+                          Tidak ada Jenis atau Model Unit yang cocok dengan filter atau pencarian.
                         </div>
                       );
                     }
@@ -1638,6 +2021,8 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
                       const jenisDraft = draftStandards[grp.jenisKey] || {
                         jenisUnit: grp.jenisLabel,
                         value: '',
+                        sModeRange: '',
+                        hModeRange: '',
                         catatan: '',
                       };
 
@@ -1648,24 +2033,68 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
                         >
                           {/* Header Jenis Unit + Default Fallback */}
                           <div className="p-3 bg-stone-950 border-b border-stone-800 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center">
-                            <div className="sm:col-span-5">
+                            <div className="sm:col-span-3">
                               <div className="font-mono font-black text-amber-400 text-xs uppercase">
                                 {grp.jenisLabel}
                               </div>
                               <div className="text-[10px] font-mono text-stone-500">
-                                {grp.totalUnits} unit • {grp.modelList.length} model • Default Jenis (Fallback)
+                                {grp.totalUnits} unit • {grp.totalModelCount} model • Default Jenis
                               </div>
                             </div>
 
-                            <div className="sm:col-span-3">
+                            <div className="sm:col-span-2">
+                              <label className="block text-[9px] font-mono text-sky-400 mb-0.5">
+                                S-Mode (Range)
+                              </label>
+                              <input
+                                type="text"
+                                placeholder="Mis. 38-42"
+                                value={jenisDraft.sModeRange}
+                                onChange={(e) =>
+                                  setDraftStandards((prev) => ({
+                                    ...prev,
+                                    [grp.jenisKey]: {
+                                      ...jenisDraft,
+                                      jenisUnit: grp.jenisLabel,
+                                      sModeRange: e.target.value,
+                                    },
+                                  }))
+                                }
+                                className="w-full bg-stone-900 border border-stone-700 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold tabular-nums text-sky-300 focus:outline-none focus:border-sky-400"
+                              />
+                            </div>
+
+                            <div className="sm:col-span-2">
+                              <label className="block text-[9px] font-mono text-amber-400 mb-0.5">
+                                H-Mode (Range)
+                              </label>
+                              <input
+                                type="text"
+                                placeholder="Mis. 44-48"
+                                value={jenisDraft.hModeRange}
+                                onChange={(e) =>
+                                  setDraftStandards((prev) => ({
+                                    ...prev,
+                                    [grp.jenisKey]: {
+                                      ...jenisDraft,
+                                      jenisUnit: grp.jenisLabel,
+                                      hModeRange: e.target.value,
+                                    },
+                                  }))
+                                }
+                                className="w-full bg-stone-900 border border-stone-700 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold tabular-nums text-amber-300 focus:outline-none focus:border-amber-500"
+                              />
+                            </div>
+
+                            <div className="sm:col-span-2">
                               <label className="block text-[9px] font-mono text-stone-400 mb-0.5">
-                                Default Jenis (Ltr/HM)
+                                Maks (Ltr/HM)
                               </label>
                               <input
                                 type="number"
                                 step="0.1"
                                 min="0"
-                                placeholder="Opsional"
+                                placeholder="Auto/Opsional"
                                 value={jenisDraft.value}
                                 onChange={(e) =>
                                   setDraftStandards((prev) => ({
@@ -1677,11 +2106,11 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
                                     },
                                   }))
                                 }
-                                className="w-full bg-stone-900 border border-stone-700 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold tabular-nums text-stone-200 focus:outline-none focus:border-amber-500"
+                                className="w-full bg-stone-900 border border-stone-700 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold tabular-nums text-blue-300 focus:outline-none focus:border-amber-500"
                               />
                             </div>
 
-                            <div className="sm:col-span-4">
+                            <div className="sm:col-span-3">
                               <label className="block text-[9px] font-mono text-stone-400 mb-0.5">
                                 Catatan Default Jenis
                               </label>
@@ -1707,7 +2136,7 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
                           {/* Daftar Model Unit di bawah Jenis ini */}
                           {grp.modelList.length === 0 ? (
                             <div className="px-3 py-2 text-[10px] font-mono text-stone-500 italic">
-                              Belum ada Model Unit terdaftar pada jenis ini di Modul 1 — Anda bisa isi Default Jenis di atas atau tambah Model manual.
+                              Belum ada Model Unit yang cocok — Anda bisa isi Default Jenis di atas atau pilih &amp; tambah Model lewat dropdown.
                             </div>
                           ) : (
                             <div className="divide-y divide-stone-800/70">
@@ -1716,6 +2145,8 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
                                   jenisUnit: grp.jenisLabel,
                                   modelUnit: m.modelUnit,
                                   value: '',
+                                  sModeRange: '',
+                                  hModeRange: '',
                                   catatan: '',
                                 };
                                 return (
@@ -1723,26 +2154,72 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
                                     key={m.key}
                                     className="px-3 py-2.5 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-center hover:bg-stone-900/50"
                                   >
-                                    <div className="sm:col-span-5 pl-2 border-l-2 border-amber-500/50">
+                                    <div className="sm:col-span-3 pl-2 border-l-2 border-amber-500/50">
                                       <div className="font-mono font-bold text-stone-100 text-xs">
                                         Model: <span className="text-amber-300">{m.modelUnit}</span>
                                       </div>
                                       <div className="text-[10px] font-mono text-stone-500 truncate">
                                         {m.count > 0
                                           ? `${m.count} unit (${m.sampleCns.join(', ')}${m.count > m.sampleCns.length ? ', ...' : ''})`
-                                          : 'Model tambahan manual'}
+                                          : 'Model tambahan'}
                                       </div>
                                     </div>
 
-                                    <div className="sm:col-span-3">
+                                    <div className="sm:col-span-2">
+                                      <label className="block text-[9px] font-mono text-sky-400 mb-0.5">
+                                        S-Mode (Range)
+                                      </label>
+                                      <input
+                                        type="text"
+                                        placeholder="Mis. 38-42"
+                                        value={mDraft.sModeRange}
+                                        onChange={(e) =>
+                                          setDraftStandards((prev) => ({
+                                            ...prev,
+                                            [m.key]: {
+                                              ...mDraft,
+                                              jenisUnit: grp.jenisLabel,
+                                              modelUnit: m.modelUnit,
+                                              sModeRange: e.target.value,
+                                            },
+                                          }))
+                                        }
+                                        className="w-full bg-stone-900 border border-stone-700 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold tabular-nums text-sky-300 focus:outline-none focus:border-sky-400"
+                                      />
+                                    </div>
+
+                                    <div className="sm:col-span-2">
+                                      <label className="block text-[9px] font-mono text-amber-400 mb-0.5">
+                                        H-Mode (Range)
+                                      </label>
+                                      <input
+                                        type="text"
+                                        placeholder="Mis. 44-48"
+                                        value={mDraft.hModeRange}
+                                        onChange={(e) =>
+                                          setDraftStandards((prev) => ({
+                                            ...prev,
+                                            [m.key]: {
+                                              ...mDraft,
+                                              jenisUnit: grp.jenisLabel,
+                                              modelUnit: m.modelUnit,
+                                              hModeRange: e.target.value,
+                                            },
+                                          }))
+                                        }
+                                        className="w-full bg-stone-900 border border-stone-700 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold tabular-nums text-amber-300 focus:outline-none focus:border-amber-500"
+                                      />
+                                    </div>
+
+                                    <div className="sm:col-span-2">
                                       <label className="block text-[9px] font-mono text-stone-400 mb-0.5">
-                                        Standar Model (Ltr/HM)
+                                        Maks (Ltr/HM)
                                       </label>
                                       <input
                                         type="number"
                                         step="0.1"
                                         min="0"
-                                        placeholder="Contoh: 22"
+                                        placeholder="Auto/Opsional"
                                         value={mDraft.value}
                                         onChange={(e) =>
                                           setDraftStandards((prev) => ({
@@ -1755,11 +2232,11 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
                                             },
                                           }))
                                         }
-                                        className="w-full bg-stone-900 border border-stone-700 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold tabular-nums text-amber-300 focus:outline-none focus:border-amber-500"
+                                        className="w-full bg-stone-900 border border-stone-700 rounded-lg px-2.5 py-1.5 text-xs font-mono font-bold tabular-nums text-blue-300 focus:outline-none focus:border-amber-500"
                                       />
                                     </div>
 
-                                    <div className="sm:col-span-4">
+                                    <div className="sm:col-span-3">
                                       <label className="block text-[9px] font-mono text-stone-400 mb-0.5">
                                         Catatan Model
                                       </label>
@@ -1797,14 +2274,14 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
                 <button
                   type="button"
                   onClick={() => setShowStandardsModal(false)}
-                  className="px-4 py-2 rounded-xl bg-stone-800 text-stone-300 text-xs font-semibold"
+                  className="px-4 py-2 rounded-xl bg-stone-800 text-stone-300 text-xs font-semibold whitespace-nowrap shrink-0"
                 >
                   Batal
                 </button>
                 <button
                   id="btn-save-fuel-standards"
                   type="submit"
-                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-mono font-black text-xs transition shadow"
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-mono font-black text-xs transition shadow whitespace-nowrap shrink-0"
                 >
                   <Save className="w-3.5 h-3.5" />
                   <span>Simpan Standar ke Cloud</span>
@@ -1865,6 +2342,13 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
                       ? `${inspectedRow.standardLimit.toFixed(2)} L/HM`
                       : 'Belum Diatur'}
                   </div>
+                  {(inspectedRow.standardSModeRange || inspectedRow.standardHModeRange) && (
+                    <div className="text-[10px] text-stone-400 mt-0.5 tabular-nums">
+                      {inspectedRow.standardSModeRange ? `S: ${inspectedRow.standardSModeRange}` : ''}
+                      {inspectedRow.standardSModeRange && inspectedRow.standardHModeRange ? ' • ' : ''}
+                      {inspectedRow.standardHModeRange ? `H: ${inspectedRow.standardHModeRange}` : ''}
+                    </div>
+                  )}
                 </div>
                 <div className="p-2.5 rounded-xl bg-stone-950 border border-stone-800 flex flex-col justify-center">
                   <div className="text-[10px] text-stone-400 mb-1">Status Terakhir</div>

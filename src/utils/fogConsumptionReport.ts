@@ -68,6 +68,8 @@ export interface FogConsumptionUnitRow {
   lastFillQty: number | null;
   actualConsumption: number | null; // Ltr/HM dari interval terakhir
   standardLimit: number | null; // Batas maksimal Ltr/HM (prioritas Model Unit, fallback Jenis Unit)
+  standardSModeRange: string | null; // Range standar S-Mode (mis. "38-42")
+  standardHModeRange: string | null; // Range standar H-Mode (mis. "44-48")
   standardSource: 'MODEL' | 'JENIS' | null;
   status: FuelConsumptionEvalStatus;
   periodBorosCount: number;
@@ -404,6 +406,8 @@ export function computeFogConsumptionMatrix({
       meta.modelUnit !== '-' ? meta.modelUnit : undefined
     );
     const standardLimit = resolvedStd ? resolvedStd.maxLtrPerHm : null;
+    const standardSModeRange = resolvedStd?.sModeRange || null;
+    const standardHModeRange = resolvedStd?.hModeRange || null;
     const standardSource = resolvedStd ? resolvedStd.source : null;
 
     // Evaluasi berurutan setiap fill yang memiliki HM > 0 terhadap fill HM > 0 tepat sebelumnya
@@ -560,6 +564,8 @@ export function computeFogConsumptionMatrix({
       lastFillQty: lastInterval ? lastInterval.qty : lastHmEv ? lastHmEv.qty : null,
       actualConsumption: lastInterval ? lastInterval.ratio : null,
       standardLimit,
+      standardSModeRange,
+      standardHModeRange,
       standardSource,
       status,
       periodBorosCount,

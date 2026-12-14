@@ -7263,11 +7263,79 @@ export function makeFuelStandardStorageKey(jenisUnit: string | undefined, modelU
   return normJenis;
 }
 
+export function parseFuelModeRange(
+  raw?: string | number | null
+): { min: number; max: number; normalized: string } | null {
+  if (raw === null || raw === undefined) return null;
+  const cleaned = String(raw)
+    .trim()
+    .replace(/[–—]/g, '-')
+    .replace(/,/g, '.');
+  if (!cleaned) return null;
+
+  const rangeMatch = cleaned.match(/^(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)$/);
+  if (rangeMatch) {
+    const n1 = Number(rangeMatch[1]);
+    const n2 = Number(rangeMatch[2]);
+    if (Number.isFinite(n1) && Number.isFinite(n2) && n1 > 0 && n2 > 0) {
+      const min = Number(Math.min(n1, n2).toFixed(2));
+      const max = Number(Math.max(n1, n2).toFixed(2));
+      return { min, max, normalized: `${min}-${max}` };
+    }
+    return null;
+  }
+
+  const singleMatch = cleaned.match(/^(\d+(?:\.\d+)?)$/);
+  if (singleMatch) {
+    const n = Number(singleMatch[1]);
+    if (Number.isFinite(n) && n > 0) {
+      const rounded = Number(n.toFixed(2));
+      return { min: rounded, max: rounded, normalized: String(rounded) };
+    }
+  }
+
+  return null;
+}
+
+export function sanitizeFuelModeRangeInput(raw?: string | null): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const parsed = parseFuelModeRange(trimmed);
+  if (parsed) return parsed.normalized;
+  return trimmed;
+}
+
+export function getEffectiveFuelStandardMax(
+  entry?: Partial<FuelConsumptionStandardEntry> | null
+): number | null {
+  if (!entry) return null;
+  const explicit = Number(entry.maxLtrPerHm);
+  if (Number.isFinite(explicit) && explicit > 0) {
+    return Number(explicit.toFixed(2));
+  }
+  const hParsed = parseFuelModeRange(entry.hModeRange);
+  if (hParsed && hParsed.max > 0) {
+    return hParsed.max;
+  }
+  const sParsed = parseFuelModeRange(entry.sModeRange);
+  if (sParsed && sParsed.max > 0) {
+    return sParsed.max;
+  }
+  return null;
+}
+
 export function resolveFuelConsumptionStandard(
   standards: FuelConsumptionStandardsMap,
   jenisUnit: string | undefined,
   modelUnit?: string
-): { maxLtrPerHm: number; source: 'MODEL' | 'JENIS'; entry: FuelConsumptionStandardEntry } | null {
+): {
+  maxLtrPerHm: number;
+  sModeRange?: string;
+  hModeRange?: string;
+  source: 'MODEL' | 'JENIS';
+  entry: FuelConsumptionStandardEntry;
+} | null {
   const normJenis = normalizeJenisUnitKey(jenisUnit);
   const normModel = normalizeJenisUnitKey(modelUnit);
 
@@ -7275,24 +7343,48 @@ export function resolveFuelConsumptionStandard(
     // 1. Cek kecocokan persis (Jenis + Model)
     const exactKey = makeFuelStandardStorageKey(normJenis, normModel);
     const exact = standards[exactKey];
-    if (exact && exact.maxLtrPerHm > 0) {
-      return { maxLtrPerHm: exact.maxLtrPerHm, source: 'MODEL', entry: exact };
+    const exactMax = getEffectiveFuelStandardMax(exact);
+    if (exact && exactMax !== null && exactMax > 0) {
+      return {
+        maxLtrPerHm: exactMax,
+        sModeRange: exact.sModeRange,
+        hModeRange: exact.hModeRange,
+        source: 'MODEL',
+        entry: exact,
+      };
     }
 
     // 2. Cek kecocokan Model yang sama jika jenis di transaksi sedikit berbeda
     const byModelOnly = (Object.values(standards) as FuelConsumptionStandardEntry[]).find(
-      (st) => st.modelUnit && normalizeJenisUnitKey(st.modelUnit) === normModel && st.maxLtrPerHm > 0
+      (st) =>
+        st.modelUnit &&
+        normalizeJenisUnitKey(st.modelUnit) === normModel &&
+        getEffectiveFuelStandardMax(st) !== null
     );
-    if (byModelOnly) {
-      return { maxLtrPerHm: byModelOnly.maxLtrPerHm, source: 'MODEL', entry: byModelOnly };
+    const modelOnlyMax = getEffectiveFuelStandardMax(byModelOnly);
+    if (byModelOnly && modelOnlyMax !== null && modelOnlyMax > 0) {
+      return {
+        maxLtrPerHm: modelOnlyMax,
+        sModeRange: byModelOnly.sModeRange,
+        hModeRange: byModelOnly.hModeRange,
+        source: 'MODEL',
+        entry: byModelOnly,
+      };
     }
   }
 
   // 3. Fallback ke standar default Jenis Unit
   if (normJenis) {
     const byJenis = standards[normJenis];
-    if (byJenis && byJenis.maxLtrPerHm > 0) {
-      return { maxLtrPerHm: byJenis.maxLtrPerHm, source: 'JENIS', entry: byJenis };
+    const jenisMax = getEffectiveFuelStandardMax(byJenis);
+    if (byJenis && jenisMax !== null && jenisMax > 0) {
+      return {
+        maxLtrPerHm: jenisMax,
+        sModeRange: byJenis.sModeRange,
+        hModeRange: byJenis.hModeRange,
+        source: 'JENIS',
+        entry: byJenis,
+      };
     }
   }
 
@@ -7314,15 +7406,24 @@ export function getFuelConsumptionStandards(): FuelConsumptionStandardsMap {
       if (!val || typeof val !== 'object') return;
       const entry = val as Partial<FuelConsumptionStandardEntry>;
       const maxVal = Number(entry.maxLtrPerHm);
+      const hasExplicitMax = Number.isFinite(maxVal) && maxVal > 0;
+      const sModeRange = sanitizeFuelModeRangeInput(entry.sModeRange);
+      const hModeRange = sanitizeFuelModeRangeInput(entry.hModeRange);
+      const hasSMode = Boolean(sModeRange);
+      const hasHMode = Boolean(hModeRange);
+
       const keyParts = key.split('||');
       const jenisLabel = (entry.jenisUnit || keyParts[0] || '').trim();
       const modelLabel = (entry.modelUnit || (keyParts.length > 1 ? keyParts[1] : '') || '').trim();
       const normKey = makeFuelStandardStorageKey(jenisLabel, modelLabel || undefined);
-      if (!normKey || isNaN(maxVal) || maxVal <= 0) return;
+      if (!normKey || (!hasExplicitMax && !hasSMode && !hasHMode)) return;
+
       clean[normKey] = {
         jenisUnit: jenisLabel || normalizeJenisUnitKey(keyParts[0]),
         ...(modelLabel ? { modelUnit: modelLabel } : {}),
-        maxLtrPerHm: Number(maxVal.toFixed(2)),
+        ...(hasExplicitMax ? { maxLtrPerHm: Number(maxVal.toFixed(2)) } : {}),
+        ...(sModeRange ? { sModeRange } : {}),
+        ...(hModeRange ? { hModeRange } : {}),
         catatan: typeof entry.catatan === 'string' ? entry.catatan.trim() : undefined,
         updatedAt: typeof entry.updatedAt === 'string' ? entry.updatedAt : undefined,
         updatedBy: typeof entry.updatedBy === 'string' ? entry.updatedBy : undefined,
@@ -7355,15 +7456,24 @@ export function saveFuelConsumptionStandards(
     Object.entries(standardsInput || {}).forEach(([rawKey, val]) => {
       if (!val) return;
       const maxVal = Number(val.maxLtrPerHm);
+      const hasExplicitMax = Number.isFinite(maxVal) && maxVal > 0;
+      const sModeRange = sanitizeFuelModeRangeInput(val.sModeRange);
+      const hModeRange = sanitizeFuelModeRangeInput(val.hModeRange);
+      const hasSMode = Boolean(sModeRange);
+      const hasHMode = Boolean(hModeRange);
+
       const keyParts = rawKey.split('||');
       const jenisLabel = (val.jenisUnit || keyParts[0] || '').trim();
       const modelLabel = (val.modelUnit || (keyParts.length > 1 ? keyParts[1] : '') || '').trim();
       const normKey = makeFuelStandardStorageKey(jenisLabel, modelLabel || undefined);
-      if (!normKey || isNaN(maxVal) || maxVal <= 0) return;
+      if (!normKey || (!hasExplicitMax && !hasSMode && !hasHMode)) return;
+
       sanitized[normKey] = {
         jenisUnit: jenisLabel || normalizeJenisUnitKey(keyParts[0]),
         ...(modelLabel ? { modelUnit: modelLabel } : {}),
-        maxLtrPerHm: Number(maxVal.toFixed(2)),
+        ...(hasExplicitMax ? { maxLtrPerHm: Number(maxVal.toFixed(2)) } : {}),
+        ...(sModeRange ? { sModeRange } : {}),
+        ...(hModeRange ? { hModeRange } : {}),
         catatan: val.catatan ? String(val.catatan).trim() : undefined,
         updatedAt: val.updatedAt || now,
         updatedBy: val.updatedBy || updater,
