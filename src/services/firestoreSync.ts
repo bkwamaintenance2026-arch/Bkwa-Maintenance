@@ -273,6 +273,12 @@ export function getDeterministicDocId(collectionName: string, item: any): string
     return id ? `tp_${id}` : `tp_${Date.now()}`;
   }
 
+  if (collectionName === 'settings') {
+    if (item._firestoreDocId) return String(item._firestoreDocId).trim();
+    if (item.id) return String(item.id).trim();
+    return '';
+  }
+
   return String(item.id || Date.now());
 }
 
@@ -393,7 +399,11 @@ export async function syncItemToFirestore(collectionName: string, rawId: string,
   removeTombstone(collectionName, rawId);
   if (data.id) removeTombstone(collectionName, data.id);
 
-  const docId = getDeterministicDocId(collectionName, data);
+  const detId =
+    collectionName === 'settings' && rawId
+      ? String(rawId).trim()
+      : getDeterministicDocId(collectionName, data);
+  const docId = detId || String(rawId || Date.now());
   removeTombstone(collectionName, docId);
 
   const cleanData = sanitizeForFirestore({
@@ -417,7 +427,11 @@ export async function syncItemToFirestore(collectionName: string, rawId: string,
 
   try {
     const docRef = doc(db, collectionName, docId);
-    await setDoc(docRef, cleanData, { merge: true });
+    if (collectionName === 'settings') {
+      await setDoc(docRef, cleanData);
+    } else {
+      await setDoc(docRef, cleanData, { merge: true });
+    }
     removeOutboxItem(collectionName, docId);
     updateStatus({
       connected: true,
@@ -1268,6 +1282,20 @@ export async function uploadAllLocalDataToFirestore(): Promise<{ success: boolea
     await uploadCollectionFromKey('bkwa_master_parts_v1', 'master_parts', 'master_parts');
     await uploadCollectionFromKey('bkwa_rpl_packages_v1', 'rpl_packages', 'rpl_packages');
 
+    // 11. Settings: Standar Konsumsi Fuel (Modul 4)
+    try {
+      const fuelStdRaw = localStorage.getItem('bkwa_fuel_consumption_standards_v1');
+      if (fuelStdRaw) {
+        const fuelStdParsed = JSON.parse(fuelStdRaw);
+        if (fuelStdParsed && typeof fuelStdParsed === 'object') {
+          await syncItemToFirestore('settings', 'fuel_consumption_standards', fuelStdParsed);
+          count++;
+        }
+      }
+    } catch (err) {
+      console.warn('Gagal upload settings/fuel_consumption_standards:', err);
+    }
+
     updateStatus({
       connected: true,
       isSyncing: false,
@@ -1779,6 +1807,7 @@ export function setupRealtimeFirestoreListeners(onUpdateCallback?: (collection: 
           if (docSnap.exists()) {
             safeWriteLocalStorage('bkwa_fuel_consumption_standards_v1', JSON.stringify(docSnap.data()));
             if (onUpdateCallback) onUpdateCallback('settings');
+            window.dispatchEvent(new CustomEvent('bkwa-fuel-standards-updated'));
             window.dispatchEvent(new CustomEvent('bkwa-firestore-synced', { detail: { collection: 'settings' } }));
           }
         },

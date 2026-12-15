@@ -252,10 +252,11 @@ export function computeFogConsumptionMatrix({
     if (!strict) return;
     const compact = normalizeUnitCompact(u.cnNew);
     if (!unitMetaMap.has(strict)) {
+      const legacyModel = (u as unknown as { model?: string }).model;
       unitMetaMap.set(strict, {
         noUnit: (u.cnNew || '').trim(),
         jenisUnit: (u.jenis || 'Lainnya').trim() || 'Lainnya',
-        modelUnit: (u.modelUnit || '').trim() || '-',
+        modelUnit: (u.modelUnit || legacyModel || '').trim() || '-',
         namaAlat: (u.namaAlat || '-').trim() || '-',
         compactKey: compact,
       });

@@ -7269,11 +7269,13 @@ export function parseFuelModeRange(
   if (raw === null || raw === undefined) return null;
   const cleaned = String(raw)
     .trim()
-    .replace(/[–—]/g, '-')
-    .replace(/,/g, '.');
+    .replace(/\b(ltr\/hm|l\/hm|liter\/hm|ltr|liter|l)\b/gi, '')
+    .replace(/\s*(?:s\/d|sd|to|~|–|—)\s*/gi, '-')
+    .replace(/,/g, '.')
+    .trim();
   if (!cleaned) return null;
 
-  const rangeMatch = cleaned.match(/^(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)$/);
+  const rangeMatch = cleaned.match(/^(\d+(?:\.\d+)?)\s*[-/]\s*(\d+(?:\.\d+)?)$/);
   if (rangeMatch) {
     const n1 = Number(rangeMatch[1]);
     const n2 = Number(rangeMatch[2]);
@@ -7325,6 +7327,10 @@ export function getEffectiveFuelStandardMax(
   return null;
 }
 
+function compactStandardToken(val?: string): string {
+  return (val || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
 export function resolveFuelConsumptionStandard(
   standards: FuelConsumptionStandardsMap,
   jenisUnit: string | undefined,
@@ -7338,8 +7344,11 @@ export function resolveFuelConsumptionStandard(
 } | null {
   const normJenis = normalizeJenisUnitKey(jenisUnit);
   const normModel = normalizeJenisUnitKey(modelUnit);
+  const compactJenis = compactStandardToken(jenisUnit);
+  const compactModel = compactStandardToken(modelUnit);
+  const allEntries = Object.values(standards || {}) as FuelConsumptionStandardEntry[];
 
-  if (normModel) {
+  if (normModel && normModel !== '-') {
     // 1. Cek kecocokan persis (Jenis + Model)
     const exactKey = makeFuelStandardStorageKey(normJenis, normModel);
     const exact = standards[exactKey];
@@ -7354,28 +7363,60 @@ export function resolveFuelConsumptionStandard(
       };
     }
 
-    // 2. Cek kecocokan Model yang sama jika jenis di transaksi sedikit berbeda
-    const byModelOnly = (Object.values(standards) as FuelConsumptionStandardEntry[]).find(
+    // 2. Cek kecocokan Model yang sama (strict lalu compact tanpa spasi/strip)
+    const byModelExact = allEntries.find(
       (st) =>
         st.modelUnit &&
         normalizeJenisUnitKey(st.modelUnit) === normModel &&
         getEffectiveFuelStandardMax(st) !== null
     );
-    const modelOnlyMax = getEffectiveFuelStandardMax(byModelOnly);
-    if (byModelOnly && modelOnlyMax !== null && modelOnlyMax > 0) {
+    const byModelCompact =
+      byModelExact ||
+      allEntries.find(
+        (st) =>
+          st.modelUnit &&
+          compactModel &&
+          compactStandardToken(st.modelUnit) === compactModel &&
+          (!compactJenis || compactStandardToken(st.jenisUnit) === compactJenis) &&
+          getEffectiveFuelStandardMax(st) !== null
+      ) ||
+      allEntries.find(
+        (st) =>
+          st.modelUnit &&
+          compactModel &&
+          compactStandardToken(st.modelUnit) === compactModel &&
+          getEffectiveFuelStandardMax(st) !== null
+      );
+
+    const modelOnlyMax = getEffectiveFuelStandardMax(byModelCompact);
+    if (byModelCompact && modelOnlyMax !== null && modelOnlyMax > 0) {
       return {
         maxLtrPerHm: modelOnlyMax,
-        sModeRange: byModelOnly.sModeRange,
-        hModeRange: byModelOnly.hModeRange,
+        sModeRange: byModelCompact.sModeRange,
+        hModeRange: byModelCompact.hModeRange,
         source: 'MODEL',
-        entry: byModelOnly,
+        entry: byModelCompact,
       };
     }
   }
 
-  // 3. Fallback ke standar default Jenis Unit
+  // 3. Fallback ke standar default Jenis Unit (key langsung atau pencarian entri tanpa modelUnit)
   if (normJenis) {
-    const byJenis = standards[normJenis];
+    const byJenis =
+      standards[normJenis] ||
+      allEntries.find(
+        (st) =>
+          !st.modelUnit &&
+          normalizeJenisUnitKey(st.jenisUnit) === normJenis &&
+          getEffectiveFuelStandardMax(st) !== null
+      ) ||
+      allEntries.find(
+        (st) =>
+          !st.modelUnit &&
+          compactJenis &&
+          compactStandardToken(st.jenisUnit) === compactJenis &&
+          getEffectiveFuelStandardMax(st) !== null
+      );
     const jenisMax = getEffectiveFuelStandardMax(byJenis);
     if (byJenis && jenisMax !== null && jenisMax > 0) {
       return {

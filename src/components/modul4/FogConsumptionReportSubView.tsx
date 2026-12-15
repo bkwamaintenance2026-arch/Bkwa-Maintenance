@@ -550,6 +550,64 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
     setNewCustomVal(existing?.value || '');
   };
 
+  type DraftStandardItem = {
+    jenisUnit: string;
+    modelUnit?: string;
+    value: string;
+    sModeRange: string;
+    hModeRange: string;
+    catatan: string;
+  };
+
+  const buildStandardsMapFromDraft = (
+    drafts: Record<string, DraftStandardItem>
+  ): { ok: true; map: FuelConsumptionStandardsMap } | { ok: false; error: string } => {
+    const toSave: FuelConsumptionStandardsMap = {};
+    const now = new Date().toISOString();
+    const updater = currentUser.fullName || currentUser.username || 'Developer';
+
+    for (const [, entry] of Object.entries(drafts)) {
+      const sRaw = (entry.sModeRange || '').trim();
+      const hRaw = (entry.hModeRange || '').trim();
+      const valRaw = String(entry.value || '').trim();
+
+      if (sRaw && !parseFuelModeRange(sRaw)) {
+        return {
+          ok: false,
+          error: `Format range S-Mode untuk "${entry.modelUnit || entry.jenisUnit}" tidak valid. Gunakan format seperti "38-42".`,
+        };
+      }
+      if (hRaw && !parseFuelModeRange(hRaw)) {
+        return {
+          ok: false,
+          error: `Format range H-Mode untuk "${entry.modelUnit || entry.jenisUnit}" tidak valid. Gunakan format seperti "44-48".`,
+        };
+      }
+
+      const num = valRaw ? Number(valRaw.replace(',', '.')) : NaN;
+      const hasExplicitMax = Number.isFinite(num) && num > 0;
+      const sParsed = sRaw ? parseFuelModeRange(sRaw) : null;
+      const hParsed = hRaw ? parseFuelModeRange(hRaw) : null;
+
+      if (hasExplicitMax || sParsed || hParsed) {
+        const canonicalKey = makeFuelStandardStorageKey(entry.jenisUnit, entry.modelUnit);
+        if (!canonicalKey) continue;
+        toSave[canonicalKey] = {
+          jenisUnit: entry.jenisUnit,
+          ...(entry.modelUnit ? { modelUnit: entry.modelUnit } : {}),
+          ...(hasExplicitMax ? { maxLtrPerHm: Number(num.toFixed(2)) } : {}),
+          ...(sParsed ? { sModeRange: sParsed.normalized } : {}),
+          ...(hParsed ? { hModeRange: hParsed.normalized } : {}),
+          catatan: entry.catatan.trim() || undefined,
+          updatedAt: now,
+          updatedBy: updater,
+        };
+      }
+    }
+
+    return { ok: true, map: toSave };
+  };
+
   const handleAddCustomModelDraft = () => {
     const jenisClean = newCustomJenis.trim();
     const resolvedModel =
@@ -561,6 +619,15 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
     const sClean = newCustomSMode.trim();
     const hClean = newCustomHMode.trim();
     const valClean = newCustomVal.trim();
+    const valNum = valClean ? Number(valClean.replace(',', '.')) : NaN;
+
+    if (!sClean && !hClean && !(Number.isFinite(valNum) && valNum > 0)) {
+      setStandardsFeedback({
+        type: 'error',
+        text: 'Isi minimal range S-Mode, H-Mode, atau nilai Maks (L/HM) terlebih dahulu sebelum klik + Terapkan.',
+      });
+      return;
+    }
 
     if (sClean && !parseFuelModeRange(sClean)) {
       setStandardsFeedback({
@@ -581,94 +648,89 @@ export const FogConsumptionReportSubView: React.FC<FogConsumptionReportSubViewPr
       ? makeFuelStandardStorageKey(jenisClean, resolvedModel)
       : normalizeJenisUnitKey(jenisClean);
 
-    setDraftStandards((prev) => ({
-      ...prev,
+    const nextDraft: Record<string, DraftStandardItem> = {
+      ...draftStandards,
       [key]: {
         jenisUnit: jenisClean,
         ...(resolvedModel ? { modelUnit: resolvedModel } : {}),
-        value: valClean || prev[key]?.value || '',
-        sModeRange: sClean || prev[key]?.sModeRange || '',
-        hModeRange: hClean || prev[key]?.hModeRange || '',
-        catatan: prev[key]?.catatan || '',
+        value: valClean || draftStandards[key]?.value || '',
+        sModeRange: sClean || draftStandards[key]?.sModeRange || '',
+        hModeRange: hClean || draftStandards[key]?.hModeRange || '',
+        catatan: draftStandards[key]?.catatan || '',
       },
-    }));
+    };
+    setDraftStandards(nextDraft);
 
-    // Otomatis fokuskan filter daftar jika diinginkan tidak hilang
-    setModalFilterJenis(jenisClean);
-    setModalFilterModel(resolvedModel || 'ALL');
-    setStandardsFeedback(null);
-    setNewCustomModel('');
-    setNewCustomManualModel('');
-    setNewCustomSMode('');
-    setNewCustomHMode('');
-    setNewCustomVal('');
+    const built = buildStandardsMapFromDraft(nextDraft);
+    if (!built.ok) {
+      const errMsg = 'error' in built ? built.error : 'Format standar tidak valid.';
+      setStandardsFeedback({ type: 'error', text: errMsg });
+      return;
+    }
+
+    const res = saveFuelConsumptionStandards(built.map, currentUser);
+    if (res.success) {
+      setStandards(res.standards);
+      setStandardsFeedback({
+        type: 'success',
+        text: `Standar ${jenisClean}${resolvedModel ? ` (${resolvedModel})` : ' (Default Jenis)'} berhasil diterapkan & diperbarui ke laporan!`,
+      });
+      setNewCustomModel('');
+      setNewCustomManualModel('');
+      setNewCustomSMode('');
+      setNewCustomHMode('');
+      setNewCustomVal('');
+    } else {
+      setStandardsFeedback({ type: 'error', text: res.message });
+    }
   };
 
   const handleSaveStandards = (e: React.FormEvent) => {
     e.preventDefault();
     if (!isDev) return;
 
-    const toSave: FuelConsumptionStandardsMap = {};
-    const now = new Date().toISOString();
-    const updater = currentUser.fullName || currentUser.username || 'Developer';
+    // Jika user langsung mengisi bar atas tanpa klik + Terapkan terlebih dahulu, sertakan otomatis
+    let effectiveDraft: Record<string, DraftStandardItem> = { ...draftStandards };
+    const jenisClean = newCustomJenis.trim();
+    const resolvedModel =
+      newCustomModel === '__CUSTOM__'
+        ? newCustomManualModel.trim()
+        : newCustomModel.trim();
+    const sClean = newCustomSMode.trim();
+    const hClean = newCustomHMode.trim();
+    const valClean = newCustomVal.trim();
+    const valNum = valClean ? Number(valClean.replace(',', '.')) : NaN;
 
-    for (const [key, entry] of Object.entries(draftStandards) as [
-      string,
-      {
-        jenisUnit: string;
-        modelUnit?: string;
-        value: string;
-        sModeRange: string;
-        hModeRange: string;
-        catatan: string;
-      },
-    ][]) {
-      const sRaw = (entry.sModeRange || '').trim();
-      const hRaw = (entry.hModeRange || '').trim();
-      const valRaw = String(entry.value || '').trim();
-
-      if (sRaw && !parseFuelModeRange(sRaw)) {
-        setStandardsFeedback({
-          type: 'error',
-          text: `Format range S-Mode untuk "${entry.modelUnit || entry.jenisUnit}" tidak valid. Gunakan format seperti "38-42".`,
-        });
-        return;
-      }
-      if (hRaw && !parseFuelModeRange(hRaw)) {
-        setStandardsFeedback({
-          type: 'error',
-          text: `Format range H-Mode untuk "${entry.modelUnit || entry.jenisUnit}" tidak valid. Gunakan format seperti "44-48".`,
-        });
-        return;
-      }
-
-      const num = valRaw ? Number(valRaw.replace(',', '.')) : NaN;
-      const hasExplicitMax = Number.isFinite(num) && num > 0;
-      const sParsed = sRaw ? parseFuelModeRange(sRaw) : null;
-      const hParsed = hRaw ? parseFuelModeRange(hRaw) : null;
-
-      if (hasExplicitMax || sParsed || hParsed) {
-        toSave[key] = {
-          jenisUnit: entry.jenisUnit,
-          ...(entry.modelUnit ? { modelUnit: entry.modelUnit } : {}),
-          ...(hasExplicitMax ? { maxLtrPerHm: Number(num.toFixed(2)) } : {}),
-          ...(sParsed ? { sModeRange: sParsed.normalized } : {}),
-          ...(hParsed ? { hModeRange: hParsed.normalized } : {}),
-          catatan: entry.catatan.trim() || undefined,
-          updatedAt: now,
-          updatedBy: updater,
-        };
-      }
+    if (jenisClean && (sClean || hClean || (Number.isFinite(valNum) && valNum > 0))) {
+      const quickKey = resolvedModel
+        ? makeFuelStandardStorageKey(jenisClean, resolvedModel)
+        : normalizeJenisUnitKey(jenisClean);
+      effectiveDraft[quickKey] = {
+        jenisUnit: jenisClean,
+        ...(resolvedModel ? { modelUnit: resolvedModel } : {}),
+        value: valClean || effectiveDraft[quickKey]?.value || '',
+        sModeRange: sClean || effectiveDraft[quickKey]?.sModeRange || '',
+        hModeRange: hClean || effectiveDraft[quickKey]?.hModeRange || '',
+        catatan: effectiveDraft[quickKey]?.catatan || '',
+      };
+      setDraftStandards(effectiveDraft);
     }
 
-    const res = saveFuelConsumptionStandards(toSave, currentUser);
+    const built = buildStandardsMapFromDraft(effectiveDraft);
+    if (!built.ok) {
+      const errMsg = 'error' in built ? built.error : 'Format standar tidak valid.';
+      setStandardsFeedback({ type: 'error', text: errMsg });
+      return;
+    }
+
+    const res = saveFuelConsumptionStandards(built.map, currentUser);
     if (res.success) {
       setStandards(res.standards);
       setStandardsFeedback({ type: 'success', text: res.message });
       setTimeout(() => {
         setShowStandardsModal(false);
         setStandardsFeedback(null);
-      }, 1000);
+      }, 900);
     } else {
       setStandardsFeedback({ type: 'error', text: res.message });
     }
