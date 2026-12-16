@@ -59,6 +59,9 @@ import {
   ChevronDown,
   ChevronRight,
   ArrowRightLeft,
+  ArrowUp,
+  ArrowDown,
+  ArrowUpDown,
   Package
 } from 'lucide-react';
 
@@ -144,6 +147,20 @@ interface GroupedMasterPart {
   mergedInterchangeParts: MasterPartInterchangeItem[];
   isInterchange: boolean;
 }
+
+type CatalogSortKey =
+  | 'noUrut'
+  | 'reffUnit'
+  | 'kategori'
+  | 'jenisPart'
+  | 'merk'
+  | 'fungsi'
+  | 'namaPart'
+  | 'pn'
+  | 'qty'
+  | 'minStock'
+  | 'relation'
+  | 'remark';
 
 export const MasterPartView: React.FC<MasterPartViewProps> = ({ units, currentUser }) => {
   const isDev = isDeveloper(currentUser);
@@ -550,15 +567,22 @@ export const MasterPartView: React.FC<MasterPartViewProps> = ({ units, currentUs
     }
   };
 
-  // --- FILTER & SEARCH TABLE STATE ---
+  // --- FILTER, SORT & SEARCH TABLE STATE ---
   const [searchQuery, setSearchQuery] = useState('');
   const [filterJenis, setFilterJenis] = useState('');
-  const [filterNoUnit, setFilterNoUnit] = useState('');
-  const [filterKategori, setFilterKategori] = useState<string>('ALL');
-  const [filterJenisPart, setFilterJenisPart] = useState<string>('ALL');
-  const [filterFungsi, setFilterFungsi] = useState<string>('ALL');
-  const [filterRelationType, setFilterRelationType] = useState<string>('ALL');
+  const [filterModelUnit, setFilterModelUnit] = useState('');
+  const [sortKey, setSortKey] = useState<CatalogSortKey | null>(null);
+  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
   const [expandedInterchangeIds, setExpandedInterchangeIds] = useState<Record<string, boolean>>({});
+
+  const handleSortColumn = (key: CatalogSortKey) => {
+    if (sortKey === key) {
+      setSortDirection((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortKey(key);
+      setSortDirection('asc');
+    }
+  };
 
   const unitByCnMap = useMemo(() => {
     const map = new Map<string, AssetUnit>();
@@ -655,9 +679,9 @@ export const MasterPartView: React.FC<MasterPartViewProps> = ({ units, currentUs
     return groups;
   }, [masterParts, unitByCnMap]);
 
-  // Filtered grouped master parts
+  // Filtered & sorted grouped master parts
   const filteredMasterParts = useMemo(() => {
-    return groupedMasterParts.filter((group) => {
+    const filtered = groupedMasterParts.filter((group) => {
       const item = group.primary;
       // Search query (cek induk, sub-part interchange, dan daftar unit cakupan)
       if (searchQuery.trim()) {
@@ -680,77 +704,131 @@ export const MasterPartView: React.FC<MasterPartViewProps> = ({ units, currentUs
         ).toLowerCase();
         if (!matchText.includes(q)) return false;
       }
-      // Filter Jenis (cocok jika minimal 1 unit di grup PN ini punya jenis tersebut)
+      // Filter Jenis Unit (cocok jika minimal 1 unit di grup PN ini punya jenis tersebut)
       if (
         filterJenis &&
-        !group.entries.some(
-          (e) => (e.jenisUnit || '').toLowerCase() === filterJenis.toLowerCase()
+        !group.unitRefs.some(
+          (u) => (u.jenisUnit || '').trim().toLowerCase() === filterJenis.trim().toLowerCase()
         )
       ) {
         return false;
       }
-      // Filter No Unit (cocok jika minimal 1 unit di grup PN ini punya noUnit tersebut)
+      // Filter Model Unit (cocok jika minimal 1 unit di grup PN ini punya model unit tersebut)
       if (
-        filterNoUnit &&
-        !group.entries.some(
-          (e) => (e.noUnit || '').toLowerCase() === filterNoUnit.toLowerCase()
+        filterModelUnit &&
+        !group.unitRefs.some(
+          (u) => (u.modelUnit || '').trim().toLowerCase() === filterModelUnit.trim().toLowerCase()
         )
       ) {
         return false;
-      }
-      // Filter Kategori
-      if (filterKategori !== 'ALL' && item.kategori !== filterKategori) {
-        return false;
-      }
-      // Filter Jenis Part
-      if (filterJenisPart !== 'ALL' && item.jenisPart !== filterJenisPart) {
-        return false;
-      }
-      // Filter Fungsi
-      if (filterFungsi !== 'ALL' && item.fungsi !== filterFungsi) {
-        return false;
-      }
-      // Filter Tipe In Line / Interchange
-      if (filterRelationType !== 'ALL') {
-        const itemRelation = group.isInterchange ? 'Interchange' : 'In Line';
-        if (itemRelation !== filterRelationType) return false;
       }
       return true;
+    });
+
+    if (!sortKey) return filtered;
+
+    const dir = sortDirection === 'asc' ? 1 : -1;
+    const compareText = (a?: string, b?: string) => {
+      const va = (a || '').trim();
+      const vb = (b || '').trim();
+      if (!va && !vb) return 0;
+      if (!va) return 1;
+      if (!vb) return -1;
+      return va.localeCompare(vb, 'id', { numeric: true, sensitivity: 'base' }) * dir;
+    };
+
+    return [...filtered].sort((a, b) => {
+      const pa = a.primary;
+      const pb = b.primary;
+      switch (sortKey) {
+        case 'noUrut':
+          return ((Number(pa.noUrut) || 0) - (Number(pb.noUrut) || 0)) * dir;
+        case 'reffUnit': {
+          const cmp = compareText(a.unitSummaryLabel, b.unitSummaryLabel);
+          if (cmp !== 0) return cmp;
+          return compareText(a.unitRefs[0]?.jenisUnit, b.unitRefs[0]?.jenisUnit);
+        }
+        case 'kategori':
+          return compareText(pa.kategori, pb.kategori);
+        case 'jenisPart':
+          return compareText(pa.jenisPart, pb.jenisPart);
+        case 'merk':
+          return compareText(pa.merk, pb.merk);
+        case 'fungsi':
+          return compareText(pa.fungsi, pb.fungsi);
+        case 'namaPart':
+          return compareText(pa.namaPart, pb.namaPart);
+        case 'pn':
+          return compareText(pa.pn, pb.pn);
+        case 'qty':
+          return ((Number(pa.qty) || 0) - (Number(pb.qty) || 0)) * dir;
+        case 'minStock':
+          return (Number(pa.minStock ?? 0) - Number(pb.minStock ?? 0)) * dir;
+        case 'relation': {
+          const ra = a.isInterchange ? `Interchange (${a.mergedInterchangeParts.length})` : 'In Line';
+          const rb = b.isInterchange ? `Interchange (${b.mergedInterchangeParts.length})` : 'In Line';
+          return compareText(ra, rb);
+        }
+        case 'remark':
+          return compareText(pa.remark, pb.remark);
+        default:
+          return 0;
+      }
     });
   }, [
     groupedMasterParts,
     searchQuery,
     filterJenis,
-    filterNoUnit,
-    filterKategori,
-    filterJenisPart,
-    filterFungsi,
-    filterRelationType,
+    filterModelUnit,
+    sortKey,
+    sortDirection,
   ]);
-
-  // Units list & jenis list found in master parts for table filtering
-  const uniqueMasterUnits = useMemo(() => {
-    const map = new Map<string, string>();
-    masterParts.forEach((p) => {
-      if (p.noUnit) map.set(p.noUnit, p.jenisUnit || '');
-    });
-    return Array.from(map.entries()).map(([noUnit, jenis]) => ({ noUnit, jenis }));
-  }, [masterParts]);
 
   const catalogJenisOptions = useMemo(() => {
     const set = new Set<string>(availableJenisList);
     set.add(NON_UNIT_JENIS);
-    masterParts.forEach((p) => {
-      if (p.jenisUnit && p.jenisUnit.trim()) {
-        set.add(p.jenisUnit.trim());
-      }
+    groupedMasterParts.forEach((g) => {
+      g.unitRefs.forEach((u) => {
+        if (u.jenisUnit && u.jenisUnit !== '-' && u.jenisUnit.trim()) {
+          set.add(u.jenisUnit.trim());
+        }
+      });
     });
     return Array.from(set).sort((a, b) => {
       if (a === NON_UNIT_JENIS) return -1;
       if (b === NON_UNIT_JENIS) return 1;
-      return a.localeCompare(b);
+      return a.localeCompare(b, 'id', { numeric: true, sensitivity: 'base' });
     });
-  }, [availableJenisList, masterParts]);
+  }, [availableJenisList, groupedMasterParts]);
+
+  const catalogModelOptions = useMemo(() => {
+    if (filterJenis === NON_UNIT_JENIS) return [];
+    const set = new Set<string>();
+    const targetJenis = filterJenis.trim().toLowerCase();
+
+    units.forEach((u) => {
+      const jenis = (u.jenis || '').trim().toLowerCase();
+      const model = (u.modelUnit || '').trim();
+      if (model && model !== '-' && (!targetJenis || jenis === targetJenis)) {
+        set.add(model);
+      }
+    });
+
+    groupedMasterParts.forEach((g) => {
+      g.unitRefs.forEach((u) => {
+        if (u.isNonUnit) return;
+        const jenis = (u.jenisUnit || '').trim().toLowerCase();
+        const model = (u.modelUnit || '').trim();
+        if (model && model !== '-' && (!targetJenis || jenis === targetJenis)) {
+          set.add(model);
+        }
+      });
+    });
+
+    return Array.from(set).sort((a, b) =>
+      a.localeCompare(b, 'id', { numeric: true, sensitivity: 'base' })
+    );
+  }, [units, groupedMasterParts, filterJenis]);
 
   // --- STATS SUMMARY (Dihitung per PN unik agar ringkas dan akurat) ---
   const stats = useMemo(() => {
@@ -1080,11 +1158,8 @@ export const MasterPartView: React.FC<MasterPartViewProps> = ({ units, currentUs
     }
 
     const filterParts: string[] = [];
-    if (filterJenis) filterParts.push(`Jenis: ${filterJenis}`);
-    if (filterNoUnit) filterParts.push(`Unit: ${filterNoUnit}`);
-    if (filterKategori !== 'ALL') filterParts.push(`Kategori: ${filterKategori}`);
-    if (filterFungsi !== 'ALL') filterParts.push(`Fungsi: ${filterFungsi}`);
-    if (filterRelationType !== 'ALL') filterParts.push(`Tipe: ${filterRelationType}`);
+    if (filterJenis) filterParts.push(`Jenis Unit: ${filterJenis}`);
+    if (filterModelUnit) filterParts.push(`Model Unit: ${filterModelUnit}`);
     if (searchQuery.trim()) filterParts.push(`Cari: "${searchQuery.trim()}"`);
 
     const manpower = getAllManpower();
@@ -2253,27 +2328,38 @@ export const MasterPartView: React.FC<MasterPartViewProps> = ({ units, currentUs
           </div>
         </div>
 
-        {/* Filter & Search Bar */}
-        <div className="p-4 bg-stone-950/60 border-b border-stone-800 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-7 gap-3">
+        {/* Filter & Search Bar (Jenis Unit & Model Unit) */}
+        <div className="p-4 bg-stone-950/60 border-b border-stone-800 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-center">
           {/* Search box */}
           <div className="lg:col-span-2 relative">
             <Search className="w-4 h-4 text-stone-500 absolute left-3 top-2.5" />
             <input
               type="text"
-              placeholder="Cari nama part, PN, merk, unit, interchange..."
+              placeholder="Cari nama part, PN, merk, unit, model, interchange..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full bg-stone-900 border border-stone-800 text-stone-200 text-xs rounded-lg pl-9 pr-3 py-2 focus:outline-none focus:border-amber-500"
+              className="w-full bg-stone-900 border border-stone-800 text-stone-200 text-xs rounded-lg pl-9 pr-8 py-2 focus:outline-none focus:border-amber-500"
             />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                className="absolute right-2.5 top-2 text-stone-500 hover:text-stone-300"
+                title="Hapus pencarian"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
           </div>
 
           {/* Filter Jenis Unit */}
           <div>
             <select
+              aria-label="Filter Jenis Unit"
               value={filterJenis}
               onChange={(e) => {
                 setFilterJenis(e.target.value);
-                setFilterNoUnit('');
+                setFilterModelUnit('');
               }}
               className="w-full bg-stone-900 border border-stone-800 text-stone-200 text-xs rounded-lg px-2.5 py-2 focus:outline-none focus:border-amber-500"
             >
@@ -2286,70 +2372,40 @@ export const MasterPartView: React.FC<MasterPartViewProps> = ({ units, currentUs
             </select>
           </div>
 
-          {/* Filter No Unit */}
-          <div>
+          {/* Filter Model Unit */}
+          <div className="flex items-center gap-2">
             <select
-              value={filterNoUnit}
-              onChange={(e) => setFilterNoUnit(e.target.value)}
-              className="w-full bg-stone-900 border border-stone-800 text-stone-200 text-xs rounded-lg px-2.5 py-2 focus:outline-none focus:border-amber-500 font-mono"
+              aria-label="Filter Model Unit"
+              value={filterModelUnit}
+              onChange={(e) => setFilterModelUnit(e.target.value)}
+              disabled={filterJenis === NON_UNIT_JENIS}
+              className={`w-full bg-stone-900 border border-stone-800 text-xs rounded-lg px-2.5 py-2 focus:outline-none focus:border-amber-500 ${
+                filterJenis === NON_UNIT_JENIS
+                  ? 'text-stone-500 opacity-60 cursor-not-allowed'
+                  : 'text-stone-200'
+              }`}
             >
-              <option value="">Semua No Unit</option>
-              {uniqueMasterUnits
-                .filter((u) => !filterJenis || u.jenis.toLowerCase() === filterJenis.toLowerCase())
-                .map((u) => (
-                  <option key={u.noUnit} value={u.noUnit}>
-                    {u.noUnit}
-                  </option>
-                ))}
-            </select>
-          </div>
-
-          {/* Filter Kategori Part */}
-          <div>
-            <select
-              value={filterKategori}
-              onChange={(e) => setFilterKategori(e.target.value)}
-              className="w-full bg-stone-900 border border-stone-800 text-stone-200 text-xs rounded-lg px-2.5 py-2 focus:outline-none focus:border-amber-500"
-            >
-              <option value="ALL">Semua Kategori</option>
-              {MASTER_PART_KATEGORI_OPTIONS.map((k) => (
-                <option key={k} value={k}>
-                  {k}
+              <option value="">Semua Model Unit</option>
+              {catalogModelOptions.map((m) => (
+                <option key={m} value={m}>
+                  {m}
                 </option>
               ))}
             </select>
-          </div>
-
-          {/* Filter Fungsi */}
-          <div>
-            <select
-              value={filterFungsi}
-              onChange={(e) => setFilterFungsi(e.target.value)}
-              className="w-full bg-stone-900 border border-stone-800 text-stone-200 text-xs rounded-lg px-2.5 py-2 focus:outline-none focus:border-amber-500"
-            >
-              <option value="ALL">Semua Fungsi</option>
-              {MASTER_PART_FUNGSI_OPTIONS.map((f) => (
-                <option key={f} value={f}>
-                  {f}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {/* Filter Tipe Part (In Line / Interchange) */}
-          <div>
-            <select
-              value={filterRelationType}
-              onChange={(e) => setFilterRelationType(e.target.value)}
-              className="w-full bg-stone-900 border border-stone-800 text-stone-200 text-xs rounded-lg px-2.5 py-2 focus:outline-none focus:border-amber-500"
-            >
-              <option value="ALL">Semua Tipe Part</option>
-              {MASTER_PART_RELATION_OPTIONS.map((rel) => (
-                <option key={rel} value={rel}>
-                  {rel}
-                </option>
-              ))}
-            </select>
+            {(filterJenis || filterModelUnit || searchQuery) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFilterJenis('');
+                  setFilterModelUnit('');
+                  setSearchQuery('');
+                }}
+                className="px-2.5 py-2 text-[11px] font-medium text-stone-300 bg-stone-800 hover:bg-stone-700 border border-stone-700 rounded-lg transition-colors whitespace-nowrap shrink-0"
+                title="Reset filter"
+              >
+                Reset
+              </button>
+            )}
           </div>
         </div>
 
@@ -2358,19 +2414,57 @@ export const MasterPartView: React.FC<MasterPartViewProps> = ({ units, currentUs
           <table className="w-full text-left text-xs border-collapse min-w-[1260px]">
             <thead>
               <tr className="bg-stone-900/90 text-stone-300 border-b border-stone-800 font-mono">
-                <th className="py-3 px-3 w-12 text-center">No</th>
-                <th className="py-3 px-3 w-36">Reff Unit</th>
-                <th className="py-3 px-3 w-32">Kategori Part</th>
-                <th className="py-3 px-3 w-28">Jenis Part</th>
-                <th className="py-3 px-3 w-28">Merk Part</th>
-                <th className="py-3 px-3 w-28">Fungsi</th>
-                <th className="py-3 px-4 min-w-[200px]">Nama Part</th>
-                <th className="py-3 px-3 w-36">Part Number (PN)</th>
-                <th className="py-3 px-3 w-20 text-center">Qty</th>
-                <th className="py-3 px-3 w-24 text-center">Min Stock</th>
-                <th className="py-3 px-3 w-36">In Line / Interchange</th>
-                <th className="py-3 px-3 w-32">Remark</th>
-                <th className="py-3 px-3 w-28 text-center">Aksi</th>
+                {(
+                  [
+                    { key: 'noUrut', label: 'No', width: 'w-14', align: 'center' },
+                    { key: 'reffUnit', label: 'Reff Unit', width: 'w-36', align: 'left' },
+                    { key: 'kategori', label: 'Kategori Part', width: 'w-32', align: 'left' },
+                    { key: 'jenisPart', label: 'Jenis Part', width: 'w-28', align: 'left' },
+                    { key: 'merk', label: 'Merk Part', width: 'w-28', align: 'left' },
+                    { key: 'fungsi', label: 'Fungsi', width: 'w-28', align: 'left' },
+                    { key: 'namaPart', label: 'Nama Part', width: 'min-w-[200px]', align: 'left' },
+                    { key: 'pn', label: 'Part Number (PN)', width: 'w-40', align: 'left' },
+                    { key: 'qty', label: 'Qty', width: 'w-20', align: 'center' },
+                    { key: 'minStock', label: 'Min Stock', width: 'w-24', align: 'center' },
+                    { key: 'relation', label: 'In Line / Interchange', width: 'w-40', align: 'left' },
+                    { key: 'remark', label: 'Remark', width: 'w-32', align: 'left' },
+                  ] as const
+                ).map((col) => {
+                  const isActive = sortKey === col.key;
+                  return (
+                    <th
+                      key={col.key}
+                      className={`py-3 px-3 ${col.width} ${
+                        col.align === 'center' ? 'text-center' : 'text-left'
+                      } whitespace-nowrap`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => handleSortColumn(col.key)}
+                        className={`inline-flex items-center gap-1.5 font-mono text-xs transition-colors cursor-pointer select-none whitespace-nowrap ${
+                          col.align === 'center' ? 'justify-center' : ''
+                        } ${
+                          isActive
+                            ? 'text-amber-400 font-bold'
+                            : 'text-stone-300 hover:text-amber-300 font-semibold'
+                        }`}
+                        title={`Urutkan berdasarkan ${col.label}`}
+                      >
+                        <span>{col.label}</span>
+                        {isActive ? (
+                          sortDirection === 'asc' ? (
+                            <ArrowUp className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                          ) : (
+                            <ArrowDown className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                          )
+                        ) : (
+                          <ArrowUpDown className="w-3.5 h-3.5 text-stone-600 shrink-0" />
+                        )}
+                      </button>
+                    </th>
+                  );
+                })}
+                <th className="py-3 px-3 w-28 text-center whitespace-nowrap">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-stone-800/60">
