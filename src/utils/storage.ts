@@ -6696,6 +6696,7 @@ export function updateMasterPartGroupSpecs(
     jenisPart: MasterPartJenis;
     merk: string;
     fungsi: MasterPartFungsi;
+    itemBagian?: string;
     namaPart: string;
     pn: string;
     qty: number;
@@ -6729,6 +6730,7 @@ export function updateMasterPartGroupSpecs(
       jenisPart: updates.jenisPart,
       merk: updates.merk,
       fungsi: updates.fungsi,
+      itemBagian: updates.itemBagian !== undefined ? updates.itemBagian : item.itemBagian,
       namaPart: updates.namaPart,
       pn: updates.pn,
       qty: Math.max(1, Number(updates.qty) || 1),

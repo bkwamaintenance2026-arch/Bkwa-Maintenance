@@ -1435,6 +1435,7 @@ export interface MasterPartItem {
   merkPart?: string;                 // Merek dari part tersebut
   merk: string;                      // Merk Part
   fungsi: MasterPartFungsi;          // Part Service, Consumable, Tool
+  itemBagian?: string;               // ITEM/BAGIAN komponen unit (Engine, Hydraulic, Electrical, dll.)
   namaPart: string;                  // Nama dari part tersebut
   pn: string;                        // Part Number (PN)
   qty: number;                       // Jumlah Part

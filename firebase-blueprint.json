@@ -193,6 +193,7 @@
         "jenisPart": { "type": "string", "enum": ["Genuine Part", "OEM"] },
         "merk": { "type": "string", "maxLength": 100 },
         "fungsi": { "type": "string", "enum": ["Part Service", "Consumable", "Tool"] },
+        "itemBagian": { "type": "string", "maxLength": 100 },
         "namaPart": { "type": "string", "maxLength": 200 },
         "pn": { "type": "string", "maxLength": 100 },
         "qty": { "type": "number" },

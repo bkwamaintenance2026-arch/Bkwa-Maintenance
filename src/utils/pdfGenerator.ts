@@ -5263,6 +5263,7 @@ export interface MasterPartCatalogPrintRow {
   jenisPart: string;
   merk: string;
   fungsi: string;
+  itemBagian?: string;
   namaPart: string;
   pn: string;
   qty: number;
@@ -5408,6 +5409,7 @@ export const generateMasterPartCatalogPDF = ({
       item.unitDetailText ? `${item.unitSummary}\n${item.unitDetailText}` : item.unitSummary,
       item.pn || '-',
       item.namaPart || '-',
+      item.itemBagian || '-',
       item.merk || '-',
       item.kategori || '-',
       `${item.jenisPart || '-'}\n${item.fungsi || '-'}`,
@@ -5426,6 +5428,7 @@ export const generateMasterPartCatalogPDF = ({
           'Alternatif Pengganti',
           `ALT: ${sub.pn || '-'}`,
           `[Alternatif #${sIdx + 1}] ${sub.namaPart || '-'}`,
+          item.itemBagian || '-',
           sub.merk || '-',
           sub.kategori || '-',
           `${sub.jenisPart || '-'}\n${sub.fungsi || '-'}`,
@@ -5443,6 +5446,7 @@ export const generateMasterPartCatalogPDF = ({
         'Alternatif Pengganti',
         '-',
         '[Interchange] Belum ada part alternatif terdaftar',
+        item.itemBagian || '-',
         '-',
         '-',
         '-',
@@ -5461,6 +5465,7 @@ export const generateMasterPartCatalogPDF = ({
       'Reff Unit',
       'Part Number (PN)',
       'Nama Part',
+      'ITEM/BAGIAN',
       'Merk',
       'Kategori',
       'Jenis / Fungsi',
@@ -5475,29 +5480,30 @@ export const generateMasterPartCatalogPDF = ({
       fillColor: [30, 41, 59],
       textColor: [255, 255, 255],
       fontStyle: 'bold',
-      fontSize: 7.5,
+      fontSize: 7.3,
       halign: 'center',
       valign: 'middle',
-      cellPadding: 2,
+      cellPadding: 1.8,
     },
     bodyStyles: {
-      fontSize: 7.3,
-      cellPadding: 1.8,
+      fontSize: 7.1,
+      cellPadding: 1.7,
       textColor: [30, 41, 59],
       valign: 'middle',
     },
     columnStyles: {
-      0: { halign: 'center', cellWidth: 9 },
-      1: { cellWidth: 28 },
-      2: { fontStyle: 'bold', textColor: [180, 83, 9], cellWidth: 31 },
-      3: { fontStyle: 'bold', cellWidth: 48 },
-      4: { cellWidth: 22 },
-      5: { halign: 'center', cellWidth: 21 },
-      6: { halign: 'center', cellWidth: 25 },
+      0: { halign: 'center', cellWidth: 8 },
+      1: { cellWidth: 26 },
+      2: { fontStyle: 'bold', textColor: [180, 83, 9], cellWidth: 29 },
+      3: { fontStyle: 'bold', cellWidth: 43 },
+      4: { cellWidth: 23 },
+      5: { cellWidth: 20 },
+      6: { halign: 'center', cellWidth: 20 },
       7: { halign: 'center', cellWidth: 24 },
-      8: { halign: 'center', fontStyle: 'bold', cellWidth: 18 },
-      9: { halign: 'center', cellWidth: 15 },
-      10: { cellWidth: 28 },
+      8: { halign: 'center', cellWidth: 22 },
+      9: { halign: 'center', fontStyle: 'bold', cellWidth: 16 },
+      10: { halign: 'center', cellWidth: 14 },
+      11: { cellWidth: 24 },
     },
     alternateRowStyles: {
       fillColor: [248, 250, 252],
@@ -5508,13 +5514,13 @@ export const generateMasterPartCatalogPDF = ({
           data.cell.styles.fillColor = [239, 246, 255];
           data.cell.styles.textColor = [30, 58, 138];
           data.cell.styles.fontSize = 7;
-          if (data.column.index === 2 || data.column.index === 7) {
+          if (data.column.index === 2 || data.column.index === 8) {
             data.cell.styles.textColor = [3, 105, 161];
             data.cell.styles.fontStyle = 'bold';
           } else if (data.column.index === 3) {
             data.cell.styles.fontStyle = 'normal';
           }
-        } else if (interchangeParentRowIndices.has(data.row.index) && data.column.index === 7) {
+        } else if (interchangeParentRowIndices.has(data.row.index) && data.column.index === 8) {
           data.cell.styles.textColor = [3, 105, 161];
           data.cell.styles.fontStyle = 'bold';
         }

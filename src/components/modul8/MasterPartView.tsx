@@ -90,6 +90,7 @@ interface DraftPartRow {
   jenisPart: MasterPartJenis;
   merk: string;
   fungsi: MasterPartFungsi;
+  itemBagian: string;
   namaPart: string;
   pn: string;
   qty: number;
@@ -120,6 +121,7 @@ const createEmptyDraftRow = (noUrut = 1, defaultMerk = ''): DraftPartRow => ({
   jenisPart: 'Genuine Part',
   merk: defaultMerk,
   fungsi: 'Part Service',
+  itemBagian: '',
   namaPart: '',
   pn: '',
   qty: 1,
@@ -131,6 +133,22 @@ const createEmptyDraftRow = (noUrut = 1, defaultMerk = ''): DraftPartRow => ({
 });
 
 const COMMON_SATUAN_OPTIONS = ['Pcs', 'Set', 'Ea', 'Assy', 'Roll', 'Unit', 'Box', 'Liter', 'Can'];
+const COMMON_ITEM_BAGIAN_OPTIONS = [
+  'Engine',
+  'Hydraulic',
+  'Transmission',
+  'Electrical',
+  'Undercarriage',
+  'Brake System',
+  'Cooling System',
+  'Fuel System',
+  'Steering & Suspension',
+  'Final Drive / Differential',
+  'Attachment / Bucket',
+  'Cabin & Body',
+  'Air / Intake System',
+  'General / Consumable',
+];
 const NON_UNIT_JENIS = 'Non Unit';
 const NON_UNIT_CODE = 'NON-UNIT';
 
@@ -155,6 +173,7 @@ type CatalogSortKey =
   | 'jenisPart'
   | 'merk'
   | 'fungsi'
+  | 'itemBagian'
   | 'namaPart'
   | 'pn'
   | 'qty'
@@ -538,6 +557,7 @@ export const MasterPartView: React.FC<MasterPartViewProps> = ({ units, currentUs
               ? 'Universal'
               : unitTarget.brandMerk || (selectedBrand !== 'ALL' ? selectedBrand : 'Universal')),
           fungsi: r.fungsi,
+          itemBagian: r.itemBagian.trim(),
           namaPart: r.namaPart.trim() || 'Part Tanpa Nama',
           pn: r.pn.trim() || '-',
           qty: Number(r.qty) || 1,
@@ -692,6 +712,8 @@ export const MasterPartView: React.FC<MasterPartViewProps> = ({ units, currentUs
         const matchText = (
           (item.namaPart || '') +
           ' ' +
+          (item.itemBagian || '') +
+          ' ' +
           (item.pn || '') +
           ' ' +
           (item.merk || '') +
@@ -756,6 +778,8 @@ export const MasterPartView: React.FC<MasterPartViewProps> = ({ units, currentUs
           return compareText(pa.merk, pb.merk);
         case 'fungsi':
           return compareText(pa.fungsi, pb.fungsi);
+        case 'itemBagian':
+          return compareText(pa.itemBagian, pb.itemBagian);
         case 'namaPart':
           return compareText(pa.namaPart, pb.namaPart);
         case 'pn':
@@ -882,6 +906,7 @@ export const MasterPartView: React.FC<MasterPartViewProps> = ({ units, currentUs
       jenisPart: (editFormData.jenisPart as MasterPartJenis) || editingGroup.primary.jenisPart,
       merk: editFormData.merk || editingGroup.primary.merk,
       fungsi: (editFormData.fungsi as MasterPartFungsi) || editingGroup.primary.fungsi,
+      itemBagian: (editFormData.itemBagian ?? '').trim(),
       namaPart: editFormData.namaPart || editingGroup.primary.namaPart,
       pn: editFormData.pn || editingGroup.primary.pn,
       qty: Number(editFormData.qty) || editingGroup.primary.qty,
@@ -1094,6 +1119,7 @@ export const MasterPartView: React.FC<MasterPartViewProps> = ({ units, currentUs
       'Jenis Part',
       'Merk Part',
       'Fungsi',
+      'ITEM/BAGIAN',
       'Nama Part',
       'Part Number (PN)',
       'Qty',
@@ -1116,6 +1142,7 @@ export const MasterPartView: React.FC<MasterPartViewProps> = ({ units, currentUs
         `"${p.jenisPart || ''}"`,
         `"${p.merk || ''}"`,
         `"${p.fungsi || ''}"`,
+        `"${(p.itemBagian || '').replace(/"/g, '""')}"`,
         `"${p.namaPart.replace(/"/g, '""')}"`,
         `"${p.pn.replace(/"/g, '""')}"`,
         p.qty,
@@ -1188,6 +1215,7 @@ export const MasterPartView: React.FC<MasterPartViewProps> = ({ units, currentUs
           jenisPart: p.jenisPart || '-',
           merk: p.merk || '-',
           fungsi: p.fungsi || '-',
+          itemBagian: p.itemBagian || '-',
           namaPart: p.namaPart,
           pn: p.pn || '-',
           qty: Number(p.qty || 0),
@@ -1245,11 +1273,15 @@ export const MasterPartView: React.FC<MasterPartViewProps> = ({ units, currentUs
       const firstLine = lines[0];
       const sep = firstLine.includes(';') ? ';' : ',';
 
-      // Jika baris pertama adalah header, kita lewati
+      // Jika baris pertama adalah header, kita lewati & cek posisi kolom opsional ITEM/BAGIAN
+      const headerCols = firstLine.split(sep).map((c) => c.trim().replace(/^"(.*)"$/, '$1').toLowerCase());
       const hasHeader =
         firstLine.toLowerCase().includes('part') ||
         firstLine.toLowerCase().includes('kategori') ||
-        firstLine.toLowerCase().includes('nama');
+        firstLine.toLowerCase().includes('nama') ||
+        firstLine.toLowerCase().includes('bagian');
+      const hasItemBagianHeader =
+        hasHeader && headerCols.some((h) => h.includes('bagian') || h.includes('item/bagian'));
       const dataRows = hasHeader ? lines.slice(1) : lines;
 
       const itemsToImport: Omit<MasterPartItem, 'id' | 'createdAt' | 'updatedAt'>[] = [];
@@ -1260,13 +1292,14 @@ export const MasterPartView: React.FC<MasterPartViewProps> = ({ units, currentUs
         const cols = line.split(sep).map((c) => c.trim().replace(/^"(.*)"$/, '$1'));
 
         // Format yang didukung:
-        // 1. Kategori, Jenis Part, Merk, Fungsi, Nama Part, PN, Qty, Satuan, [Min Stock], Remark
-        // 2. Atau No, Kategori, Jenis Part, Merk, Fungsi, Nama Part, PN, Qty, Satuan, [Min Stock], Remark
+        // 1. Kategori, Jenis Part, Merk, Fungsi, [ITEM/BAGIAN], Nama Part, PN, Qty, Satuan, [Min Stock], Remark
+        // 2. Atau No, Kategori, Jenis Part, Merk, Fungsi, [ITEM/BAGIAN], Nama Part, PN, Qty, Satuan, [Min Stock], Remark
         let noUrut = idx + 1;
         let kategori: MasterPartKategori = 'Fast Moving';
         let jenisPart: MasterPartJenis = 'Genuine Part';
         let merk = 'Universal';
         let fungsi: MasterPartFungsi = 'Part Service';
+        let itemBagian = '';
         let namaPart = '';
         let pn = '-';
         let qty = 1;
@@ -1297,17 +1330,23 @@ export const MasterPartView: React.FC<MasterPartViewProps> = ({ units, currentUs
           else if (rawFungsi.includes('tool')) fungsi = 'Tool';
           else fungsi = 'Part Service';
 
-          namaPart = cols[offset + 4] || `Part Import ${idx + 1}`;
-          pn = cols[offset + 5] || '-';
-          qty = Number(cols[offset + 6]) || 1;
-          satuan = cols[offset + 7] || 'Pcs';
+          const hasItemBagianCol = hasItemBagianHeader || cols.length >= offset + 11;
+          const shift = hasItemBagianCol ? 1 : 0;
+          if (hasItemBagianCol) {
+            itemBagian = cols[offset + 4] || '';
+          }
+
+          namaPart = cols[offset + 4 + shift] || `Part Import ${idx + 1}`;
+          pn = cols[offset + 5 + shift] || '-';
+          qty = Number(cols[offset + 6 + shift]) || 1;
+          satuan = cols[offset + 7 + shift] || 'Pcs';
 
           // Jika tersedia kolom Min Stock (format 10+ kolom setelah No)
-          if (cols.length >= offset + 10) {
-            minStock = Math.max(0, Number(cols[offset + 8]) || 0);
-            remark = cols[offset + 9] || '';
+          if (cols.length >= offset + 10 + shift) {
+            minStock = Math.max(0, Number(cols[offset + 8 + shift]) || 0);
+            remark = cols[offset + 9 + shift] || '';
           } else {
-            remark = cols[offset + 8] || '';
+            remark = cols[offset + 8 + shift] || '';
           }
         } else if (cols.length >= 2) {
           // Minimal format: Nama Part, PN, [Qty], [Satuan], [Merk], [Min Stock]
@@ -1364,6 +1403,7 @@ export const MasterPartView: React.FC<MasterPartViewProps> = ({ units, currentUs
               jenisPart,
               merk,
               fungsi,
+              itemBagian,
               namaPart,
               pn,
               qty,
@@ -1791,7 +1831,7 @@ export const MasterPartView: React.FC<MasterPartViewProps> = ({ units, currentUs
 
             {/* Responsive Table Container */}
             <div className="overflow-x-auto border border-stone-800 rounded-xl bg-stone-950/80">
-              <table className="w-full text-left text-xs border-collapse min-w-[1200px]">
+              <table className="w-full text-left text-xs border-collapse min-w-[1320px]">
                 <thead>
                   <tr className="bg-stone-900/90 text-stone-300 border-b border-stone-800 font-mono">
                     <th className="py-2.5 px-3 w-14 text-center">No</th>
@@ -1799,6 +1839,7 @@ export const MasterPartView: React.FC<MasterPartViewProps> = ({ units, currentUs
                     <th className="py-2.5 px-3 w-32">Jenis Part</th>
                     <th className="py-2.5 px-3 w-32">Merk Part</th>
                     <th className="py-2.5 px-3 w-32">Fungsi</th>
+                    <th className="py-2.5 px-3 w-36">ITEM/BAGIAN</th>
                     <th className="py-2.5 px-3 min-w-[200px]">Nama Part <span className="text-red-400">*</span></th>
                     <th className="py-2.5 px-3 w-36">Part Number (PN)</th>
                     <th className="py-2.5 px-3 w-28 text-center">Qty & Satuan</th>
@@ -1877,6 +1918,18 @@ export const MasterPartView: React.FC<MasterPartViewProps> = ({ units, currentUs
                               </option>
                             ))}
                           </select>
+                        </td>
+
+                        {/* ITEM/BAGIAN */}
+                        <td className="py-2 px-3">
+                          <input
+                            type="text"
+                            list="master-part-item-bagian-list"
+                            placeholder="Engine, Hydraulic..."
+                            value={row.itemBagian}
+                            onChange={(e) => handleDraftChange(idx, 'itemBagian', e.target.value)}
+                            className="w-full bg-stone-900 border border-stone-700 text-stone-200 text-xs rounded px-2 py-1 focus:border-amber-500 focus:outline-none"
+                          />
                         </td>
 
                         {/* Nama Part */}
@@ -1997,7 +2050,7 @@ export const MasterPartView: React.FC<MasterPartViewProps> = ({ units, currentUs
                       {/* Sub-Tabel Draft Interchange jika Tipe Part === Interchange */}
                       {row.partRelationType === 'Interchange' && (
                         <tr className="bg-stone-950/90">
-                          <td colSpan={12} className="p-3 pl-8 border-b border-stone-800">
+                          <td colSpan={13} className="p-3 pl-8 border-b border-stone-800">
                             <div className="border border-sky-900/60 rounded-lg overflow-hidden bg-stone-900/60">
                               <div className="px-3 py-2 bg-sky-950/30 border-b border-sky-900/50 flex flex-wrap items-center justify-between gap-2">
                                 <div className="flex items-center gap-2 text-[11px] font-semibold text-sky-300">
@@ -2411,7 +2464,7 @@ export const MasterPartView: React.FC<MasterPartViewProps> = ({ units, currentUs
 
         {/* Master Part Data Table */}
         <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs border-collapse min-w-[1260px]">
+          <table className="w-full text-left text-xs border-collapse min-w-[1380px]">
             <thead>
               <tr className="bg-stone-900/90 text-stone-300 border-b border-stone-800 font-mono">
                 {(
@@ -2422,6 +2475,7 @@ export const MasterPartView: React.FC<MasterPartViewProps> = ({ units, currentUs
                     { key: 'jenisPart', label: 'Jenis Part', width: 'w-28', align: 'left' },
                     { key: 'merk', label: 'Merk Part', width: 'w-28', align: 'left' },
                     { key: 'fungsi', label: 'Fungsi', width: 'w-28', align: 'left' },
+                    { key: 'itemBagian', label: 'ITEM/BAGIAN', width: 'w-36', align: 'left' },
                     { key: 'namaPart', label: 'Nama Part', width: 'min-w-[200px]', align: 'left' },
                     { key: 'pn', label: 'Part Number (PN)', width: 'w-40', align: 'left' },
                     { key: 'qty', label: 'Qty', width: 'w-20', align: 'center' },
@@ -2470,7 +2524,7 @@ export const MasterPartView: React.FC<MasterPartViewProps> = ({ units, currentUs
             <tbody className="divide-y divide-stone-800/60">
               {filteredMasterParts.length === 0 ? (
                 <tr>
-                  <td colSpan={13} className="py-12 text-center text-stone-500">
+                  <td colSpan={14} className="py-12 text-center text-stone-500">
                     <Boxes className="w-8 h-8 mx-auto mb-2 opacity-30 text-stone-400" />
                     <p className="text-sm font-medium">Belum ada data Master Part yang sesuai.</p>
                     <p className="text-xs text-stone-600 mt-1">
@@ -2562,6 +2616,13 @@ export const MasterPartView: React.FC<MasterPartViewProps> = ({ units, currentUs
                         {/* Fungsi */}
                         <td className="py-3 px-3">
                           <span className="text-stone-300 text-xs block">{item.fungsi}</span>
+                        </td>
+
+                        {/* ITEM/BAGIAN */}
+                        <td className="py-3 px-3">
+                          <span className="text-stone-200 text-xs font-medium block">
+                            {item.itemBagian || '-'}
+                          </span>
                         </td>
 
                         {/* Nama Part */}
@@ -2682,7 +2743,7 @@ export const MasterPartView: React.FC<MasterPartViewProps> = ({ units, currentUs
                       {/* SUB-TABEL INTERCHANGE DI BAWAH BARIS INDUK DENGAN MENU SAMA */}
                       {isInterchange && isExpanded && (
                         <tr className="bg-stone-950/90">
-                          <td colSpan={13} className="p-3 pl-8 border-b border-stone-800">
+                          <td colSpan={14} className="p-3 pl-8 border-b border-stone-800">
                             <div className="border border-sky-900/60 rounded-xl overflow-hidden bg-stone-900/70">
                               <div className="px-3.5 py-2.5 bg-sky-950/30 border-b border-sky-900/50 flex flex-wrap items-center justify-between gap-2">
                                 <div className="flex items-center gap-2 text-xs font-semibold text-sky-300">
@@ -2845,6 +2906,12 @@ export const MasterPartView: React.FC<MasterPartViewProps> = ({ units, currentUs
       </div>
         </>
       )}
+
+      <datalist id="master-part-item-bagian-list">
+        {COMMON_ITEM_BAGIAN_OPTIONS.map((bagian) => (
+          <option key={bagian} value={bagian} />
+        ))}
+      </datalist>
 
       {/* MODAL EDIT MASTER PART */}
       {editingGroup && (
@@ -3032,6 +3099,19 @@ export const MasterPartView: React.FC<MasterPartViewProps> = ({ units, currentUs
                     </select>
                   </div>
 
+                  {/* ITEM/BAGIAN */}
+                  <div>
+                    <label className="block text-stone-400 mb-1">ITEM/BAGIAN</label>
+                    <input
+                      type="text"
+                      list="master-part-item-bagian-list"
+                      placeholder="Contoh: Engine, Hydraulic, Electrical..."
+                      value={editFormData.itemBagian || ''}
+                      onChange={(e) => setEditFormData({ ...editFormData, itemBagian: e.target.value })}
+                      className="w-full bg-stone-950 border border-stone-700 text-stone-200 rounded p-2"
+                    />
+                  </div>
+
                   {/* PN */}
                   <div>
                     <label className="block text-stone-400 mb-1">Part Number (PN)</label>
@@ -3044,7 +3124,7 @@ export const MasterPartView: React.FC<MasterPartViewProps> = ({ units, currentUs
                   </div>
 
                   {/* Nama Part */}
-                  <div className="sm:col-span-2">
+                  <div>
                     <label className="block text-stone-400 mb-1">Nama Part</label>
                     <input
                       type="text"
@@ -3179,11 +3259,11 @@ export const MasterPartView: React.FC<MasterPartViewProps> = ({ units, currentUs
               <div className="bg-stone-950 p-2.5 rounded border border-stone-800 font-mono text-[11px] text-stone-300">
                 Contoh urutan kolom:<br />
                 <span className="text-amber-400">
-                  No, Kategori Part, Jenis Part, Merk Part, Fungsi, Nama Part, PN, Qty, Satuan, Min Stock, Remark
+                  No, Kategori Part, Jenis Part, Merk Part, Fungsi, ITEM/BAGIAN, Nama Part, PN, Qty, Satuan, Min Stock, Remark
                 </span>
                 <br />
                 <span className="text-stone-400">
-                  1,Fast Moving,Genuine Part,Komatsu,Part Service,Oil Filter,600-185-5100,2,Pcs,1,Standar
+                  1,Fast Moving,Genuine Part,Komatsu,Part Service,Engine,Oil Filter,600-185-5100,2,Pcs,1,Standar
                 </span>
               </div>
             </div>
