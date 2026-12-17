@@ -3041,13 +3041,25 @@ export function addOrUpdateFuelStockInput(
     if (index === -1) {
       return { success: false, message: 'Data Input Stock Fuel tidak ditemukan!' };
     }
-    const updatedRecord: FuelStockInputRecord = {
-      ...currentList[index],
+    const oldRecord = currentList[index];
+    const oldDocId = (oldRecord as any)._firestoreDocId || getDeterministicDocId('fuel_stocks', oldRecord);
+    const candidateWithoutDocId: FuelStockInputRecord = {
+      ...oldRecord,
       ...data,
       updatedAt: now,
     };
+    delete (candidateWithoutDocId as any)._firestoreDocId;
+    const newDocId = getDeterministicDocId('fuel_stocks', candidateWithoutDocId);
+    const updatedRecord: FuelStockInputRecord = {
+      ...candidateWithoutDocId,
+    };
+    (updatedRecord as any)._firestoreDocId = newDocId;
+
     currentList[index] = updatedRecord;
     saveFuelStockInputsList(currentList);
+    if (oldDocId && oldDocId !== newDocId) {
+      deleteStaleFirestoreDoc('fuel_stocks', oldDocId);
+    }
     syncItemToFirestore('fuel_stocks', idToEdit, updatedRecord);
 
     logActivity({

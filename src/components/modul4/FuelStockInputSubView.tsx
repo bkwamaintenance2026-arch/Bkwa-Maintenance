@@ -46,7 +46,6 @@ import {
 import {
   isDeveloper,
   canUserInsertModule,
-  canUserEditModule,
   canUserDeleteModule,
   canUserExportModule,
   canUserPrintPreviewModule,
@@ -82,7 +81,7 @@ export const FuelStockInputSubView: React.FC<FuelStockInputSubViewProps> = ({
 }) => {
   const isDev = isDeveloper(currentUser);
   const canInsert = isDev || canUserInsertModule(currentUser, 4);
-  const canEdit = isDev || canUserEditModule(currentUser, 4);
+  const canEdit = isDev;
   const canDelete = isDev || canUserDeleteModule(currentUser, 4);
   const canExport = isDev || canUserExportModule(currentUser, 4);
   const canPrintPreview = isDev || canUserPrintPreviewModule(currentUser, 4);
@@ -731,6 +730,7 @@ export const FuelStockInputSubView: React.FC<FuelStockInputSubViewProps> = ({
                 <th className="py-2.5 px-3 text-right">Qty (Suplier)</th>
                 <th className="py-2.5 px-3 text-right">Actual Qty Flowmeter</th>
                 <th className="py-2.5 px-3 text-center">Selisih</th>
+                {isDev && <th className="py-2.5 px-3 text-center">Aksi</th>}
               </tr>
             </thead>
             <tbody className="divide-y divide-stone-800/60 font-sans">
@@ -757,15 +757,15 @@ export const FuelStockInputSubView: React.FC<FuelStockInputSubViewProps> = ({
                     <td className="py-2.5 px-3 font-mono text-stone-300">
                       {(tx.flowmeterStart ?? 0).toLocaleString('id-ID')} → {(tx.flowmeterEnd ?? 0).toLocaleString('id-ID')}
                     </td>
-                    <td className="py-2.5 px-3 font-mono font-bold text-stone-200 text-right">
+                    <td className="py-2.5 px-3 font-mono font-bold text-stone-200 text-right tabular-nums">
                       {(tx.qtySupplier ?? 0).toLocaleString('id-ID')} <span className="text-[10px] text-stone-500 font-normal">Ltr</span>
                     </td>
-                    <td className="py-2.5 px-3 font-mono font-bold text-emerald-400 text-right">
+                    <td className="py-2.5 px-3 font-mono font-bold text-emerald-400 text-right tabular-nums">
                       {(tx.actualQtyFlowmeter ?? 0).toLocaleString('id-ID')} <span className="text-[10px] text-stone-500 font-normal">Ltr</span>
                     </td>
                     <td className="py-2.5 px-3 text-center">
                       <span
-                        className={`inline-block px-2 py-0.5 rounded font-mono text-[10px] font-bold ${
+                        className={`inline-block px-2 py-0.5 rounded font-mono text-[10px] font-bold tabular-nums ${
                           diff === 0
                             ? 'bg-stone-800 text-stone-300'
                             : diff > 0
@@ -776,13 +776,26 @@ export const FuelStockInputSubView: React.FC<FuelStockInputSubViewProps> = ({
                         {diff > 0 ? `+${diff}` : diff} Ltr
                       </span>
                     </td>
+                    {isDev && (
+                      <td className="py-2.5 px-3 text-center">
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEdit(tx)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 text-[11px] font-semibold transition whitespace-nowrap shrink-0"
+                          title="Edit Input Stock Fuel (Developer)"
+                        >
+                          <Edit3 className="w-3 h-3" />
+                          <span>Edit</span>
+                        </button>
+                      </td>
+                    )}
                   </tr>
                 );
               })}
 
               {top5LastTransactions.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="py-6 text-center text-stone-500">
+                  <td colSpan={isDev ? 7 : 6} className="py-6 text-center text-stone-500">
                     Belum ada riwayat transaksi Input Stock Fuel.
                   </td>
                 </tr>
@@ -925,19 +938,17 @@ export const FuelStockInputSubView: React.FC<FuelStockInputSubViewProps> = ({
                         </td>
                         <td className="py-3 px-3 text-center">
                           <div className="flex items-center justify-center gap-1.5">
-                            <button
-                              type="button"
-                              disabled={!canEdit}
-                              onClick={() => handleOpenEdit(item)}
-                              className={`p-1.5 rounded-lg transition border ${
-                                canEdit
-                                  ? 'bg-stone-800 hover:bg-stone-700 text-stone-300 border-stone-700'
-                                  : 'bg-stone-900/60 text-stone-600 border-stone-800 cursor-not-allowed'
-                              }`}
-                              title={canEdit ? 'Edit Record' : 'Akun Anda dalam mode Hanya View'}
-                            >
-                              {canEdit ? <Edit3 className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5 text-stone-600" />}
-                            </button>
+                            {isDev && (
+                              <button
+                                type="button"
+                                onClick={() => handleOpenEdit(item)}
+                                className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg transition border bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40 whitespace-nowrap shrink-0"
+                                title="Edit Input Stock Fuel (Developer)"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                                <span className="text-[11px] font-semibold">Edit</span>
+                              </button>
+                            )}
                             <button
                               type="button"
                               disabled={!canDelete}
@@ -1028,19 +1039,17 @@ export const FuelStockInputSubView: React.FC<FuelStockInputSubViewProps> = ({
                   </td>
                   <td className="py-3 px-3 text-center">
                     <div className="flex items-center justify-center gap-1.5">
-                      <button
-                        type="button"
-                        disabled={!canEdit}
-                        onClick={() => handleOpenEdit(item)}
-                        className={`p-1.5 rounded-lg transition border ${
-                          canEdit
-                            ? 'bg-stone-800 hover:bg-stone-700 text-stone-300 border-stone-700'
-                            : 'bg-stone-900/60 text-stone-600 border-stone-800 cursor-not-allowed'
-                        }`}
-                        title={canEdit ? 'Edit Record' : 'Akun Anda dalam mode Hanya View'}
-                      >
-                        {canEdit ? <Edit3 className="w-3.5 h-3.5" /> : <Lock className="w-3.5 h-3.5 text-stone-600" />}
-                      </button>
+                      {isDev && (
+                        <button
+                          type="button"
+                          onClick={() => handleOpenEdit(item)}
+                          className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg transition border bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40 whitespace-nowrap shrink-0"
+                          title="Edit Input Stock Fuel (Developer)"
+                        >
+                          <Edit3 className="w-3.5 h-3.5" />
+                          <span className="text-[11px] font-semibold">Edit</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         disabled={!canDelete}
@@ -1128,6 +1137,9 @@ export const FuelStockInputSubView: React.FC<FuelStockInputSubViewProps> = ({
                     onChange={(e) => setDistributor(e.target.value)}
                     className="w-full px-3 py-2 bg-stone-950 border border-stone-800 rounded-xl text-stone-200 focus:outline-none focus:border-amber-500/60"
                   >
+                    {distributor && !suppliers.some((sup) => sup.namaDistributor === distributor) && (
+                      <option value={distributor}>{distributor}</option>
+                    )}
                     {suppliers.map((sup) => (
                       <option key={sup.id} value={sup.namaDistributor}>
                         {sup.namaDistributor} ({sup.itemName})
@@ -1342,6 +1354,11 @@ export const FuelStockInputSubView: React.FC<FuelStockInputSubViewProps> = ({
                   className="w-full px-3 py-2 bg-stone-950 border border-stone-800 rounded-xl text-stone-200 focus:outline-none focus:border-amber-500/60 font-mono text-xs"
                 >
                   <option value="">-- Pilih PIC FOG (Urut Jabatan &amp; Nama) --</option>
+                  {picFogName && !sortedManpowerList.some((m) => m.nama === picFogName) && (
+                    <option value={picFogName}>
+                      {picFogName}{picFogJabatan ? ` (${picFogJabatan})` : ''}
+                    </option>
+                  )}
                   {sortedManpowerList.map((m) => (
                     <option key={m.id} value={m.nama}>
                       [{m.jabatan}] {m.nama} ({m.nik})
