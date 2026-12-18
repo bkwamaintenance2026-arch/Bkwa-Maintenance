@@ -392,6 +392,149 @@ export function isTombstoned(collectionName: string, item: any): boolean {
   }
 }
 
+const CLOUD_SYNCED_COLS_KEY = 'bkwa_cloud_synced_cols_v1';
+
+// Pelacak in-memory item yang sedang proses upload (setDoc) agar onSnapshot yang datang bersamaan
+// tidak sempat menghilangkan item yang baru saja disimpan sebelum server mengonfirmasi.
+const inFlightUpserts = new Map<string, Map<string, { payload: any; updatedAtMs: number }>>();
+
+function trackInFlightUpsert(collectionName: string, docId: string, payload: any): void {
+  if (!collectionName || !docId) return;
+  let colMap = inFlightUpserts.get(collectionName);
+  if (!colMap) {
+    colMap = new Map();
+    inFlightUpserts.set(collectionName, colMap);
+  }
+  colMap.set(docId, { payload, updatedAtMs: Date.now() });
+}
+
+function clearInFlightUpsert(collectionName: string, docId: string): void {
+  const colMap = inFlightUpserts.get(collectionName);
+  if (!colMap) return;
+  colMap.delete(docId);
+  if (colMap.size === 0) {
+    inFlightUpserts.delete(collectionName);
+  }
+}
+
+function getActiveInFlightUpserts(collectionName: string, serverDocIds: Set<string>): any[] {
+  const colMap = inFlightUpserts.get(collectionName);
+  if (!colMap || colMap.size === 0) return [];
+  const now = Date.now();
+  const result: any[] = [];
+  for (const [docId, entry] of colMap.entries()) {
+    if (serverDocIds.has(docId) || now - entry.updatedAtMs > 15000) {
+      colMap.delete(docId);
+      continue;
+    }
+    result.push(entry.payload);
+  }
+  if (colMap.size === 0) {
+    inFlightUpserts.delete(collectionName);
+  }
+  return result;
+}
+
+function isCollectionCloudSynced(collectionName: string): boolean {
+  try {
+    const raw = localStorage.getItem(CLOUD_SYNCED_COLS_KEY);
+    if (!raw) return false;
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) && arr.includes(collectionName);
+  } catch {
+    return false;
+  }
+}
+
+function markCollectionCloudSynced(collectionName: string): void {
+  try {
+    const raw = localStorage.getItem(CLOUD_SYNCED_COLS_KEY);
+    const arr: string[] = raw ? JSON.parse(raw) : [];
+    const list = Array.isArray(arr) ? arr : [];
+    if (!list.includes(collectionName)) {
+      list.push(collectionName);
+      safeWriteLocalStorage(CLOUD_SYNCED_COLS_KEY, JSON.stringify(list));
+    }
+  } catch {
+    // Abaikan jika gagal menulis penanda
+  }
+}
+
+function isPendingOutboxDelete(collectionName: string, item: any, pendingDeleteIds: Set<string>): boolean {
+  if (!item || pendingDeleteIds.size === 0) return false;
+  if (item.id && pendingDeleteIds.has(String(item.id).trim())) return true;
+  if (item._firestoreDocId && pendingDeleteIds.has(String(item._firestoreDocId).trim())) return true;
+  const detId = getDeterministicDocId(collectionName, item);
+  if (detId && pendingDeleteIds.has(detId.trim())) return true;
+  return false;
+}
+
+function reconcileCollectionSnapshot(
+  collectionName: string,
+  localStorageKey: string,
+  entityType: string,
+  docsData: any[],
+  isFromCache: boolean
+): { items: any[]; changed: boolean; skipped: boolean } {
+  const pendingOutbox = getPendingOutboxItems();
+  const pendingUpserts = pendingOutbox
+    .filter((q) => q.collectionName === collectionName && q.action === 'UPSERT' && q.payload)
+    .map((q) => q.payload);
+  const pendingDeleteIds = new Set(
+    pendingOutbox
+      .filter((q) => q.collectionName === collectionName && q.action === 'DELETE' && q.docId)
+      .map((q) => String(q.docId).trim())
+  );
+
+  const serverDocIds = new Set(
+    docsData.map((d) => String(d?._firestoreDocId || d?.id || '').trim()).filter(Boolean)
+  );
+  const inFlightList = getActiveInFlightUpserts(collectionName, serverDocIds);
+
+  const rawLocal = localStorage.getItem(localStorageKey);
+  const localData = safeReadJsonArray(localStorageKey);
+
+  // Jika snapshot berasal dari cache memori lokal (belum ada respons server) dan kosong,
+  // jangan timpa data lokal karena perangkat mungkin sedang offline.
+  if (isFromCache && docsData.length === 0 && pendingUpserts.length === 0 && inFlightList.length === 0) {
+    return { items: localData, changed: false, skipped: true };
+  }
+
+  if (!isFromCache && docsData.length > 0) {
+    markCollectionCloudSynced(collectionName);
+  }
+
+  const hasSyncedBefore =
+    isCollectionCloudSynced(collectionName) ||
+    localData.some((x) => Boolean(x && x._firestoreDocId));
+
+  // Saat snapshot berasal langsung dari Server Firestore (bukan cache) dan koleksi sudah aktif di Cloud,
+  // Firestore menjadi sumber kebenaran penuh sehingga item yang dihapus di perangkat lain ikut terhapus di HP/PC ini.
+  const isAuthoritativeServerSync = !isFromCache && (docsData.length > 0 || hasSyncedBefore);
+
+  if (!isAuthoritativeServerSync && docsData.length === 0 && pendingUpserts.length === 0 && inFlightList.length === 0) {
+    return { items: localData, changed: false, skipped: true };
+  }
+
+  const combined = isAuthoritativeServerSync
+    ? [...docsData, ...pendingUpserts, ...inFlightList]
+    : [...localData, ...docsData, ...pendingUpserts, ...inFlightList];
+
+  const deduped = deduplicateEntityList(entityType, combined).filter(
+    (item) =>
+      !isTombstoned(collectionName, item) &&
+      !isPendingOutboxDelete(collectionName, item, pendingDeleteIds)
+  );
+
+  const serialized = JSON.stringify(deduped);
+  const changed = rawLocal !== serialized;
+  if (changed) {
+    safeWriteLocalStorage(localStorageKey, serialized);
+  }
+
+  return { items: deduped, changed, skipped: false };
+}
+
 // Push 1 item ke koleksi Firestore secara realtime (dengan dukungan antrean offline outbox)
 export async function syncItemToFirestore(collectionName: string, rawId: string, data: any): Promise<void> {
   if (!data) return;
@@ -425,6 +568,8 @@ export async function syncItemToFirestore(collectionName: string, rawId: string,
     return;
   }
 
+  trackInFlightUpsert(collectionName, docId, cleanData);
+
   try {
     const docRef = doc(db, collectionName, docId);
     if (collectionName === 'settings') {
@@ -440,6 +585,7 @@ export async function syncItemToFirestore(collectionName: string, rawId: string,
       lastSyncTime: new Date().toLocaleTimeString('id-ID', { hour12: false }),
     });
   } catch (err) {
+    clearInFlightUpsert(collectionName, docId);
     const errMsg = err instanceof Error ? err.message : String(err);
     console.error(`Gagal sync ke Firestore [${collectionName}/${docId}], masuk antrean outbox:`, err);
     enqueueOutboxItem({
@@ -461,6 +607,7 @@ export async function syncItemToFirestore(collectionName: string, rawId: string,
 // Hapus docId lama di Firestore jika key deterministik berubah saat edit (tanpa mencatat tombstone pada id utama)
 export async function deleteStaleFirestoreDoc(collectionName: string, oldDocId: string): Promise<void> {
   if (!oldDocId) return;
+  clearInFlightUpsert(collectionName, oldDocId);
   try {
     await deleteDoc(doc(db, collectionName, oldDocId));
   } catch (err) {
@@ -489,6 +636,7 @@ export async function batchSyncToFirestore(collectionName: string, items: any[])
           _firestoreDocId: docId,
           _updatedAtServer: item.updatedAt || nowIso,
         });
+        trackInFlightUpsert(collectionName, docId, cleanData);
         batch.set(docRef, cleanData, { merge: true });
       });
       await batch.commit();
@@ -552,8 +700,11 @@ export async function deleteItemFromFirestore(collectionName: string, rawId: str
   // Catat ke daftar tombstone lokal (berbasis ID unik agar tidak memblokir nomor baru di perangkat lain)
   recordTombstone(collectionName, Array.from(tombstoneIds));
 
-  // Jika ada UPSERT tertunda di outbox untuk target ini, hapus dari outbox
-  deleteTargets.forEach((docId) => removeOutboxItem(collectionName, docId));
+  // Jika ada UPSERT tertunda di outbox atau sedang in-flight untuk target ini, bersihkan
+  deleteTargets.forEach((docId) => {
+    removeOutboxItem(collectionName, docId);
+    clearInFlightUpsert(collectionName, docId);
+  });
 
   if (typeof navigator !== 'undefined' && !navigator.onLine) {
     deleteTargets.forEach((docId) => {
@@ -1338,8 +1489,6 @@ export async function downloadAllFirestoreDataToLocal(): Promise<{
     await flushSyncOutbox();
   }
 
-  const pendingOutbox = getPendingOutboxItems();
-
   const pullCollection = async (collectionName: string, localStorageKey: string, entityType: string) => {
     try {
       const snap = await getDocs(collection(db, collectionName));
@@ -1347,23 +1496,20 @@ export async function downloadAllFirestoreDataToLocal(): Promise<{
       snap.forEach((d) => docsData.push({ ...d.data(), _firestoreDocId: d.id }));
       breakdown[collectionName] = docsData.length;
 
-      const localData = safeReadJsonArray(localStorageKey);
-      // Pertahankan item lokal yang sedang menunggu dikirim di outbox agar tidak terhapus sebelum sempat diunggah
-      const pendingUpserts = pendingOutbox
-        .filter((q) => q.collectionName === collectionName && q.action === 'UPSERT' && q.payload)
-        .map((q) => q.payload);
+      const { items: reconciled, skipped } = reconcileCollectionSnapshot(
+        collectionName,
+        localStorageKey,
+        entityType,
+        docsData,
+        snap.metadata.fromCache
+      );
 
-      if (docsData.length > 0 || pendingUpserts.length > 0) {
-        const combined = [...localData, ...docsData, ...pendingUpserts];
-        const deduped = deduplicateEntityList(entityType, combined).filter(
-          (item) => !isTombstoned(collectionName, item)
-        );
-        safeWriteLocalStorage(localStorageKey, JSON.stringify(deduped));
-        totalCount += deduped.length;
+      if (!skipped) {
+        totalCount += reconciled.length;
 
         if (collectionName === 'breakdowns') {
           const y2 = String(new Date().getFullYear()).slice(-2);
-          const maxCloud = getMaxBreakdownSerialFromList(deduped, y2);
+          const maxCloud = getMaxBreakdownSerialFromList(reconciled, y2);
           if (maxCloud > 0) updateCachedCloudBreakdownCounter(y2, maxCloud);
         }
       }
@@ -1491,19 +1637,16 @@ export async function syncBreakdownsNow(): Promise<{
     const docsData: any[] = [];
     snap.forEach((d) => docsData.push({ ...d.data(), _firestoreDocId: d.id }));
 
-    const pendingUpserts = getPendingOutboxItems()
-      .filter((q) => q.collectionName === 'breakdowns' && q.action === 'UPSERT' && q.payload)
-      .map((q) => q.payload);
-    const localData = safeReadJsonArray('bkwa_breakdown_records_v1');
-
-    const combined = [...localData, ...docsData, ...pendingUpserts];
-    const deduped = deduplicateEntityList('breakdowns', combined).filter(
-      (item) => !isTombstoned('breakdowns', item)
+    const { items: reconciled } = reconcileCollectionSnapshot(
+      'breakdowns',
+      'bkwa_breakdown_records_v1',
+      'breakdowns',
+      docsData,
+      snap.metadata.fromCache
     );
-    safeWriteLocalStorage('bkwa_breakdown_records_v1', JSON.stringify(deduped));
 
     const y2 = String(new Date().getFullYear()).slice(-2);
-    const maxCloud = getMaxBreakdownSerialFromList(deduped, y2);
+    const maxCloud = getMaxBreakdownSerialFromList(reconciled, y2);
     if (maxCloud > 0) updateCachedCloudBreakdownCounter(y2, maxCloud);
 
     updateStatus({
@@ -1517,9 +1660,9 @@ export async function syncBreakdownsNow(): Promise<{
 
     return {
       success: true,
-      count: deduped.length,
+      count: reconciled.length,
       flushed: flushRes.processed,
-      message: `Sinkronisasi selesai: ${deduped.length} data Breakdown aktif di Cloud${flushRes.processed > 0 ? `, ${flushRes.processed} antrean terkirim` : ''}.`,
+      message: `Sinkronisasi selesai: ${reconciled.length} data Breakdown aktif di Cloud${flushRes.processed > 0 ? `, ${flushRes.processed} antrean terkirim` : ''}.`,
     };
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : String(err);
@@ -1704,26 +1847,18 @@ export function setupRealtimeFirestoreListeners(onUpdateCallback?: (collection: 
               });
             }
 
-            const pendingUpserts = getPendingOutboxItems()
-              .filter((q) => q.collectionName === collectionName && q.action === 'UPSERT' && q.payload)
-              .map((q) => q.payload);
+            const { items: reconciled, changed, skipped } = reconcileCollectionSnapshot(
+              collectionName,
+              localStorageKey,
+              entityType,
+              docsData,
+              snapshot.metadata.fromCache
+            );
 
-            if (docsData.length === 0 && pendingUpserts.length === 0 && !localStorage.getItem(localStorageKey)) {
-              return;
-            }
-
-            if (docsData.length > 0 || pendingUpserts.length > 0) {
-              const localData = safeReadJsonArray(localStorageKey);
-              const combined = [...localData, ...docsData, ...pendingUpserts];
-              const deduped = deduplicateEntityList(entityType, combined).filter(
-                (item) => !isTombstoned(collectionName, item)
-              );
-
-              safeWriteLocalStorage(localStorageKey, JSON.stringify(deduped));
-
+            if (!skipped) {
               if (collectionName === 'breakdowns') {
                 const y2 = String(new Date().getFullYear()).slice(-2);
-                const maxCloud = getMaxBreakdownSerialFromList(deduped, y2);
+                const maxCloud = getMaxBreakdownSerialFromList(reconciled, y2);
                 if (maxCloud > 0) updateCachedCloudBreakdownCounter(y2, maxCloud);
               }
 
@@ -1732,13 +1867,15 @@ export function setupRealtimeFirestoreListeners(onUpdateCallback?: (collection: 
                 isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
                 error: null,
                 lastSyncTime: new Date().toLocaleTimeString('id-ID', { hour12: false }),
-                totalSyncedItems: deduped.length,
+                totalSyncedItems: reconciled.length,
               });
 
-              if (onUpdateCallback) {
-                onUpdateCallback(collectionName);
+              if (changed) {
+                if (onUpdateCallback) {
+                  onUpdateCallback(collectionName);
+                }
+                window.dispatchEvent(new CustomEvent('bkwa-firestore-synced', { detail: { collection: collectionName } }));
               }
-              window.dispatchEvent(new CustomEvent('bkwa-firestore-synced', { detail: { collection: collectionName } }));
             }
           } catch (snapshotProcessErr) {
             console.warn(`Error memproses snapshot [${collectionName}]:`, snapshotProcessErr);

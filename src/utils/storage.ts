@@ -850,7 +850,7 @@ export function deleteUserAccount(id: string): { success: boolean; message: stri
 
   const updated = users.filter((u) => u.id !== id);
   saveUsers(updated);
-  deleteItemFromFirestore('users', id);
+  deleteItemFromFirestore('users', target.id, target);
   return { success: true, message: `Akun ${target.fullName} berhasil dihapus.` };
 }
 
@@ -1130,7 +1130,7 @@ export function deleteUnit(
 
   const filtered = units.filter((u) => u.id !== id);
   saveUnits(filtered);
-  deleteItemFromFirestore('units', id);
+  deleteItemFromFirestore('units', target.id, target);
 
   logActivity({
     aksi: 'HAPUS',
@@ -1262,7 +1262,7 @@ export function deleteManpower(id: string): { success: boolean; message: string 
 
   const filtered = list.filter((m) => m.id !== id);
   saveManpowerList(filtered);
-  deleteItemFromFirestore('manpower', id);
+  deleteItemFromFirestore('manpower', target.id, target);
 
   logActivity({
     aksi: 'HAPUS',
@@ -1492,7 +1492,7 @@ export function deleteMechanicWorkLog(id: string): { success: boolean; message: 
 
   const filtered = list.filter((r) => r.id !== id);
   saveMechanicWorkLogs(filtered);
-  deleteItemFromFirestore('mechanic_work_logs', id);
+  deleteItemFromFirestore('mechanic_work_logs', target.id, target);
 
   logActivity({
     aksi: 'HAPUS',
@@ -1707,7 +1707,7 @@ export function deleteDailyManpowerLog(id: string): { success: boolean; message:
 
   const filtered = list.filter((r) => r.id !== id);
   saveAllDailyManpowerLogs(filtered);
-  deleteItemFromFirestore('daily_manpower_logs', id);
+  deleteItemFromFirestore('daily_manpower_logs', target.id, target);
 
   logActivity({
     aksi: 'HAPUS',
@@ -2401,16 +2401,24 @@ export function deleteBreakdown(id: string): { success: boolean; message: string
   const targetId = (target.id || '').trim();
 
   // Filter out the target record and any duplicate variations
+  const removedRecords: BreakdownRecord[] = [];
   const filtered = records.filter((r) => {
-    if (r.id && r.id === targetId) return false;
-    if (targetMo && (r.noMaintenanceOrder === targetMo || r.noNotifikasi === targetMo)) return false;
-    if (targetNotif && (r.noNotifikasi === targetNotif || r.noMaintenanceOrder === targetNotif)) return false;
+    const isMatch =
+      (r.id && r.id === targetId) ||
+      (targetMo && (r.noMaintenanceOrder === targetMo || r.noNotifikasi === targetMo)) ||
+      (targetNotif && (r.noNotifikasi === targetNotif || r.noMaintenanceOrder === targetNotif));
+    if (isMatch) {
+      removedRecords.push(r);
+      return false;
+    }
     return true;
   });
 
   saveBreakdownList(filtered);
-  deleteItemFromFirestore('breakdowns', target.id, target);
-  syncBreakdownPartsToSupplyTrackings(filtered);
+  removedRecords.forEach((rem) => {
+    deleteItemFromFirestore('breakdowns', rem.id, rem);
+  });
+  syncBreakdownPartsToSupplyTrackings(filtered, true);
 
   logActivity({
     aksi: 'HAPUS',
@@ -2480,6 +2488,7 @@ export function addOrUpdateFogStockInput(
     };
     currentList[index] = updatedRecord;
     saveFogStockInputList(currentList);
+    syncItemToFirestore('fog_stock_inputs', updatedRecord.id, updatedRecord);
 
     logActivity({
       aksi: 'UPDATE',
@@ -2500,6 +2509,7 @@ export function addOrUpdateFogStockInput(
     };
     currentList.unshift(newRecord);
     saveFogStockInputList(currentList);
+    syncItemToFirestore('fog_stock_inputs', newRecord.id, newRecord);
 
     logActivity({
       aksi: 'REGISTRASI',
@@ -2522,6 +2532,7 @@ export function deleteFogStockInput(id: string): { success: boolean; message: st
   }
   const filtered = currentList.filter((i) => i.id !== id);
   saveFogStockInputList(filtered);
+  deleteItemFromFirestore('fog_stock_inputs', target.id, target);
 
   logActivity({
     aksi: 'HAPUS',
@@ -2571,7 +2582,7 @@ export function addOrUpdateFogDistribution(
     };
     currentList[index] = updatedRecord;
     saveFogDistributionList(currentList);
-    syncItemToFirestore('fog_records', idToEdit, updatedRecord);
+    syncItemToFirestore('fog_fuel_distributions', idToEdit, updatedRecord);
 
     logActivity({
       aksi: 'UPDATE',
@@ -2593,7 +2604,7 @@ export function addOrUpdateFogDistribution(
     };
     currentList.unshift(newRecord);
     saveFogDistributionList(currentList);
-    syncItemToFirestore('fog_records', newRecord.id, newRecord);
+    syncItemToFirestore('fog_fuel_distributions', newRecord.id, newRecord);
 
     logActivity({
       aksi: 'REGISTRASI',
@@ -2617,7 +2628,7 @@ export function deleteFogDistribution(id: string): { success: boolean; message: 
   }
   const filtered = currentList.filter((i) => i.id !== id);
   saveFogDistributionList(filtered);
-  deleteItemFromFirestore('fog_records', id);
+  deleteItemFromFirestore('fog_fuel_distributions', target.id, target);
 
   logActivity({
     aksi: 'HAPUS',
@@ -2663,6 +2674,7 @@ export function addOrUpdateFogOilDistribution(
     };
     currentList[index] = updatedRecord;
     saveFogOilDistributionList(currentList);
+    syncItemToFirestore('fog_oil_distributions', updatedRecord.id, updatedRecord);
 
     logActivity({
       aksi: 'UPDATE',
@@ -2684,6 +2696,7 @@ export function addOrUpdateFogOilDistribution(
     };
     currentList.unshift(newRecord);
     saveFogOilDistributionList(currentList);
+    syncItemToFirestore('fog_oil_distributions', newRecord.id, newRecord);
 
     logActivity({
       aksi: 'REGISTRASI',
@@ -2707,6 +2720,7 @@ export function deleteFogOilDistribution(id: string): { success: boolean; messag
   }
   const filtered = currentList.filter((i) => i.id !== id);
   saveFogOilDistributionList(filtered);
+  deleteItemFromFirestore('fog_oil_distributions', target.id, target);
 
   logActivity({
     aksi: 'HAPUS',
@@ -3985,7 +3999,7 @@ export function deleteP2HRecord(id: string): { success: boolean; message: string
 
     const filtered = records.filter((r) => r.id !== id);
     saveAllP2HRecords(filtered);
-    deleteItemFromFirestore('p2h_records', id);
+    deleteItemFromFirestore('p2h_records', target.id, target);
 
     logActivity({
       aksi: 'HAPUS',
@@ -4435,6 +4449,7 @@ export function addOrUpdateSparePart(
         updatedAt: now,
       };
       saveSpareParts(parts);
+      syncItemToFirestore('spare_parts', parts[idx].id, parts[idx]);
       logActivity({
         aksi: 'UPDATE',
         keterangan: `Update Spare Part [PN: ${data.partNumber}] ${data.namaBarang}`,
@@ -4460,6 +4475,7 @@ export function addOrUpdateSparePart(
       };
       parts.unshift(newItem);
       saveSpareParts(parts);
+      syncItemToFirestore('spare_parts', newItem.id, newItem);
       logActivity({
         aksi: 'REGISTRASI',
         keterangan: `Registrasi Spare Part Baru [PN: ${newItem.partNumber}] ${newItem.namaBarang} (Stok: ${newItem.qty} ${newItem.satuan})`,
@@ -4490,6 +4506,7 @@ export function addSparePartStock(
     parts[idx].qty += Number(qtyToAdd);
     parts[idx].updatedAt = new Date().toISOString();
     saveSpareParts(parts);
+    syncItemToFirestore('spare_parts', parts[idx].id, parts[idx]);
 
     logActivity({
       aksi: 'UPDATE',
@@ -4514,6 +4531,7 @@ export function deleteSparePart(id: string): { success: boolean; message: string
 
     const filtered = parts.filter((p) => p.id !== id);
     saveSpareParts(filtered);
+    deleteItemFromFirestore('spare_parts', target.id, target);
 
     logActivity({
       aksi: 'HAPUS',
@@ -4664,6 +4682,12 @@ export function recordSparePartTransaction(
     transactions.unshift(newTransaction);
     saveSparePartTransactions(transactions);
     saveSpareParts(parts); // Simpan perubahan stok
+    syncItemToFirestore('spare_part_transactions', newTransaction.id, newTransaction);
+    parts.forEach((p) => {
+      if (p.updatedAt === now.toISOString()) {
+        syncItemToFirestore('spare_parts', p.id, p);
+      }
+    });
 
     logActivity({
       aksi: 'REGISTRASI',
@@ -4902,7 +4926,8 @@ export function extractBreakdownPartsJasa(b: BreakdownRecord): ExtractedBreakdow
  * Menggunakan No Maintenance Order (No MO) / No Notifikasi yang identik.
  */
 export function syncBreakdownPartsToSupplyTrackings(
-  breakdowns: BreakdownRecord[]
+  breakdowns: BreakdownRecord[],
+  pruneOrphanedFromCloud: boolean = false
 ): PartSupplyItemTracking[] {
   try {
     const existingList = getAllPartSupplyTrackings();
@@ -4969,10 +4994,13 @@ export function syncBreakdownPartsToSupplyTrackings(
       });
     });
 
-    // Pertahankan entri non-unit atau entri lainnya yang ada di existingMap
+    // Pertahankan entri non-unit, sedangkan entri UNIT_BREAKDOWN yang induknya dihapus dibersihkan dari Cloud juga
+    const removedUnitTrackings: PartSupplyItemTracking[] = [];
     existingMap.forEach((val) => {
       if (val.sourceType === 'NON_UNIT') {
         syncedList.push(val);
+      } else {
+        removedUnitTrackings.push(val);
       }
     });
 
@@ -4980,6 +5008,11 @@ export function syncBreakdownPartsToSupplyTrackings(
     newlyAddedToSync.forEach((item) => {
       syncItemToFirestore('part_supply_trackings', item.id, item);
     });
+    if (pruneOrphanedFromCloud) {
+      removedUnitTrackings.forEach((removed) => {
+        deleteItemFromFirestore('part_supply_trackings', removed.id, removed);
+      });
+    }
     return syncedList;
   } catch (e) {
     console.error('Error syncing breakdown parts to supply trackings:', e);
@@ -5240,11 +5273,16 @@ export function deleteNonUnitPurchaseRequest(id: string): { success: boolean; me
 
     const filtered = requests.filter((r) => r.id !== id);
     saveNonUnitPurchaseRequests(filtered);
-    deleteItemFromFirestore('non_unit_purchase_requests', id);
+    deleteItemFromFirestore('non_unit_purchase_requests', target.id, target);
 
-    // Hapus juga trackings terkait
-    const trackings = getAllPartSupplyTrackings().filter((t) => t.refNumber !== target.noPermintaan);
+    // Hapus juga trackings terkait di lokal dan Firestore
+    const allTrackings = getAllPartSupplyTrackings();
+    const removedTrackings = allTrackings.filter((t) => t.refNumber === target.noPermintaan);
+    const trackings = allTrackings.filter((t) => t.refNumber !== target.noPermintaan);
     savePartSupplyTrackings(trackings);
+    removedTrackings.forEach((rt) => {
+      deleteItemFromFirestore('part_supply_trackings', rt.id, rt);
+    });
 
     logActivity({
       aksi: 'DELETE',
@@ -5528,6 +5566,7 @@ export function addOrUpdateTyreRegistration(
     };
     currentList[idx] = updated;
     saveTyreRegistrations(currentList);
+    syncItemToFirestore('tyre_records', updated.id, updated);
 
     logActivity({
       aksi: 'UPDATE',
@@ -5549,6 +5588,7 @@ export function addOrUpdateTyreRegistration(
     };
     currentList.unshift(newRecord);
     saveTyreRegistrations(currentList);
+    syncItemToFirestore('tyre_records', newRecord.id, newRecord);
 
     logActivity({
       aksi: 'CREATE',
@@ -5574,6 +5614,7 @@ export function deleteTyreRegistration(id: string): { success: boolean; message:
 
   const filtered = currentList.filter((t) => t.id !== id);
   saveTyreRegistrations(filtered);
+  deleteItemFromFirestore('tyre_records', target.id, target);
 
   logActivity({
     aksi: 'DELETE',
@@ -5639,6 +5680,7 @@ export function addOrUpdateTyreInstall(
   }
 
   saveTyreInstalls(currentList);
+  syncItemToFirestore('tyre_installs', savedRecord.id, savedRecord);
 
   // Otomatis update status Master Registrasi Tyre jika ada
   const tyreRegistrations = getAllTyreRegistrations();
@@ -5655,6 +5697,7 @@ export function addOrUpdateTyreInstall(
       updatedAt: now,
     };
     saveTyreRegistrations(tyreRegistrations);
+    syncItemToFirestore('tyre_records', tyreRegistrations[regIdx].id, tyreRegistrations[regIdx]);
   }
 
   logActivity({
@@ -5680,6 +5723,7 @@ export function deleteTyreInstall(id: string): { success: boolean; message: stri
 
   const filtered = currentList.filter((t) => t.id !== id);
   saveTyreInstalls(filtered);
+  deleteItemFromFirestore('tyre_installs', target.id, target);
 
   logActivity({
     aksi: 'DELETE',
@@ -5745,6 +5789,7 @@ export function addOrUpdateTyreRemove(
   }
 
   saveTyreRemoves(currentList);
+  syncItemToFirestore('tyre_removes', savedRecord.id, savedRecord);
 
   // Otomatis update status Master Registrasi Tyre jika ada
   const tyreRegistrations = getAllTyreRegistrations();
@@ -5761,6 +5806,7 @@ export function addOrUpdateTyreRemove(
       updatedAt: now,
     };
     saveTyreRegistrations(tyreRegistrations);
+    syncItemToFirestore('tyre_records', tyreRegistrations[regIdx].id, tyreRegistrations[regIdx]);
   }
 
   logActivity({
@@ -5786,6 +5832,7 @@ export function deleteTyreRemove(id: string): { success: boolean; message: strin
 
   const filtered = currentList.filter((t) => t.id !== id);
   saveTyreRemoves(filtered);
+  deleteItemFromFirestore('tyre_removes', target.id, target);
 
   logActivity({
     aksi: 'DELETE',
