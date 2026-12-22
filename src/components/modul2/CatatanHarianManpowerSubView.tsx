@@ -182,8 +182,17 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
 
   // Tanggal Catatan aktif (Default: Hari ini YYYY-MM-DD)
   const todayStr = useMemo(() => new Date().toISOString().split('T')[0], []);
+  const monthStartStr = useMemo(() => {
+    const d = new Date();
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    return `${y}-${m}-01`;
+  }, []);
   const [selectedDate, setSelectedDate] = useState<string>(todayStr);
-  const [filterAllDates, setFilterAllDates] = useState<boolean>(false);
+  const [dateFilterMode, setDateFilterMode] = useState<'SINGLE' | 'RANGE' | 'ALL'>('SINGLE');
+  const [filterDateFrom, setFilterDateFrom] = useState<string>(monthStartStr);
+  const [filterDateTo, setFilterDateTo] = useState<string>(todayStr);
+  const filterAllDates = dateFilterMode === 'ALL';
 
   // Filter Personil Modul 2 yang berjabatan Administrasi
   const adminPersonnelList = useMemo(() => {
@@ -207,10 +216,11 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
   const kabagWorkshopName = 'Dodik Mariyadi';
   const kabagWorkshopLabel = 'Dodik Mariyadi (Kabag Workshop)';
 
-  // Search & Filter state di tabel
+  // Search & Filter state di tabel & bar filter atas
   const [searchTerm, setSearchTerm] = useState<string>('');
   const [selectedKeteranganFilters, setSelectedKeteranganFilters] = useState<string[]>([]); // [] = Semua Status
   const [filterJabatanTable, setFilterJabatanTable] = useState<string>('ALL');
+  const [filterNamaTable, setFilterNamaTable] = useState<string>('ALL');
   const [filterApprovalTable, setFilterApprovalTable] = useState<string>('ALL'); // ALL | DISETUJUI | MENUNGGU_APPROVAL
 
   // Sortir kolom tabel (otomatis ikut diterapkan pada Cetak, PDF, JPG & Excel)
@@ -360,7 +370,7 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
 
   const handleOpenPrintModal = () => {
     setPrintSelectedKeterangan([...selectedKeteranganFilters]);
-    setPrintIncludeAllDates(filterAllDates);
+    setPrintIncludeAllDates(dateFilterMode === 'ALL');
     setPrintFollowExtraFilters(true);
     setShowPrintModal(true);
   };
@@ -368,7 +378,7 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
   // Feedback alert
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
 
-  // Daftar opsi jabatan (gabungan opsi standar & yang ada di database manpower)
+  // Daftar opsi jabatan (gabungan opsi standar, database manpower, & histori catatan)
   const availableJabatanOptions = useMemo(() => {
     const set = new Set<string>(MANPOWER_JABATAN_OPTIONS);
     manpowerList.forEach((m) => {
@@ -376,10 +386,44 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
         set.add(m.jabatan.trim());
       }
     });
+    logs.forEach((l) => {
+      if (l.jabatan && l.jabatan.trim()) {
+        set.add(l.jabatan.trim());
+      }
+    });
     return Array.from(set).sort();
-  }, [manpowerList]);
+  }, [manpowerList, logs]);
 
-  // Filter daftar nama personil berdasarkan Jabatan yang dipilih
+  // Daftar opsi nama personil untuk FILTER (terkait dengan filterJabatanTable)
+  const availableFilterNamaOptions = useMemo(() => {
+    const map = new Map<string, { nama: string; jabatan: string }>();
+    const matchesJabatan = (jab?: string) => {
+      if (filterJabatanTable === 'ALL') return true;
+      return (jab || '').toLowerCase().trim() === filterJabatanTable.toLowerCase().trim();
+    };
+
+    manpowerList.forEach((m) => {
+      const nama = (m.nama || '').trim();
+      if (!nama || !matchesJabatan(m.jabatan)) return;
+      const key = nama.toLowerCase();
+      if (!map.has(key)) {
+        map.set(key, { nama, jabatan: (m.jabatan || '').trim() });
+      }
+    });
+    logs.forEach((l) => {
+      const nama = (l.nama || '').trim();
+      if (!nama || !matchesJabatan(l.jabatan)) return;
+      const key = nama.toLowerCase();
+      if (!map.has(key)) {
+        map.set(key, { nama, jabatan: (l.jabatan || '').trim() });
+      }
+    });
+    return Array.from(map.values()).sort((a, b) =>
+      a.nama.localeCompare(b.nama, 'id', { sensitivity: 'base' })
+    );
+  }, [manpowerList, logs, filterJabatanTable]);
+
+  // Filter daftar nama personil berdasarkan Jabatan yang dipilih (untuk Form Input)
   const filteredManpowerByNameAndJabatan = useMemo(() => {
     if (!selectedJabatan || selectedJabatan === '') {
       return manpowerList;
@@ -388,6 +432,64 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
       (m) => (m.jabatan || '').toLowerCase().trim() === selectedJabatan.toLowerCase().trim()
     );
   }, [manpowerList, selectedJabatan]);
+
+  // Handler ubah filter jabatan (reset nama jika tidak cocok jabatan baru)
+  const handleFilterJabatanTableChange = (nextJabatan: string) => {
+    setFilterJabatanTable(nextJabatan);
+    if (nextJabatan !== 'ALL' && filterNamaTable !== 'ALL') {
+      const stillMatches =
+        manpowerList.some(
+          (m) =>
+            (m.nama || '').toLowerCase().trim() === filterNamaTable.toLowerCase().trim() &&
+            (m.jabatan || '').toLowerCase().trim() === nextJabatan.toLowerCase().trim()
+        ) ||
+        logs.some(
+          (l) =>
+            (l.nama || '').toLowerCase().trim() === filterNamaTable.toLowerCase().trim() &&
+            (l.jabatan || '').toLowerCase().trim() === nextJabatan.toLowerCase().trim()
+        );
+      if (!stillMatches) {
+        setFilterNamaTable('ALL');
+      }
+    }
+  };
+
+  // Helper cek apakah tanggal log cocok dengan mode filter tanggal aktif
+  const isDateInActiveFilter = (
+    logDate: string,
+    mode: 'SINGLE' | 'RANGE' | 'ALL' = dateFilterMode
+  ): boolean => {
+    if (mode === 'ALL') return true;
+    if (mode === 'SINGLE') return logDate === selectedDate;
+    // Mode RANGE
+    if (!logDate) return false;
+    const from = filterDateFrom || '';
+    const to = filterDateTo || '';
+    if (from && to) {
+      const minD = from <= to ? from : to;
+      const maxD = from <= to ? to : from;
+      return logDate >= minD && logDate <= maxD;
+    }
+    if (from) return logDate >= from;
+    if (to) return logDate <= to;
+    return true;
+  };
+
+  // Label periode aktif untuk header, KPI, export, dan print
+  const activePeriodLabel = useMemo(() => {
+    if (dateFilterMode === 'ALL') return 'Semua Tanggal';
+    if (dateFilterMode === 'RANGE') {
+      if (filterDateFrom && filterDateTo) {
+        const minD = filterDateFrom <= filterDateTo ? filterDateFrom : filterDateTo;
+        const maxD = filterDateFrom <= filterDateTo ? filterDateTo : filterDateFrom;
+        return `${minD} s/d ${maxD}`;
+      }
+      if (filterDateFrom) return `Mulai ${filterDateFrom}`;
+      if (filterDateTo) return `s/d ${filterDateTo}`;
+      return 'Rentang Tanggal';
+    }
+    return selectedDate;
+  }, [dateFilterMode, selectedDate, filterDateFrom, filterDateTo]);
 
   // Navigasi Tanggal Stepper
   const handleStepDate = (days: number) => {
@@ -639,19 +741,32 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
   const hasExtraTableFilters = useMemo(() => {
     return (
       filterJabatanTable !== 'ALL' ||
+      filterNamaTable !== 'ALL' ||
       filterApprovalTable !== 'ALL' ||
       searchTerm.trim().length > 0
     );
-  }, [filterJabatanTable, filterApprovalTable, searchTerm]);
+  }, [filterJabatanTable, filterNamaTable, filterApprovalTable, searchTerm]);
+
+  const hasTopFilterActive = useMemo(() => {
+    return (
+      dateFilterMode !== 'SINGLE' ||
+      filterJabatanTable !== 'ALL' ||
+      filterNamaTable !== 'ALL'
+    );
+  }, [dateFilterMode, filterJabatanTable, filterNamaTable]);
 
   // Basis data tabel sebelum filter Keterangan Status (untuk hitung badge jumlah per status)
   const tableBaseLogs = useMemo(() => {
     return logs.filter((log) => {
-      if (!filterAllDates && log.tanggal !== selectedDate) {
+      if (!isDateInActiveFilter(log.tanggal)) {
         return false;
       }
 
-      if (filterJabatanTable !== 'ALL' && (log.jabatan || '').toLowerCase() !== filterJabatanTable.toLowerCase()) {
+      if (filterJabatanTable !== 'ALL' && (log.jabatan || '').toLowerCase().trim() !== filterJabatanTable.toLowerCase().trim()) {
+        return false;
+      }
+
+      if (filterNamaTable !== 'ALL' && (log.nama || '').toLowerCase().trim() !== filterNamaTable.toLowerCase().trim()) {
         return false;
       }
 
@@ -678,7 +793,7 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
 
       return true;
     });
-  }, [logs, selectedDate, filterAllDates, filterJabatanTable, filterApprovalTable, searchTerm]);
+  }, [logs, selectedDate, dateFilterMode, filterDateFrom, filterDateTo, filterJabatanTable, filterNamaTable, filterApprovalTable, searchTerm]);
 
   // Hitung jumlah per status pada cakupan tabel aktif
   const tableStatusCounts = useMemo(() => {
@@ -771,12 +886,21 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
   // Basis data untuk Modal Print Preview (sebelum filter status di modal)
   const printScopeBaseLogs = useMemo(() => {
     return logs.filter((log) => {
-      if (!printIncludeAllDates && log.tanggal !== selectedDate) {
+      const effectiveMode: 'SINGLE' | 'RANGE' | 'ALL' = printIncludeAllDates
+        ? 'ALL'
+        : dateFilterMode === 'RANGE'
+        ? 'RANGE'
+        : 'SINGLE';
+      if (!isDateInActiveFilter(log.tanggal, effectiveMode)) {
         return false;
       }
 
       if (printFollowExtraFilters) {
-        if (filterJabatanTable !== 'ALL' && (log.jabatan || '').toLowerCase() !== filterJabatanTable.toLowerCase()) {
+        if (filterJabatanTable !== 'ALL' && (log.jabatan || '').toLowerCase().trim() !== filterJabatanTable.toLowerCase().trim()) {
+          return false;
+        }
+
+        if (filterNamaTable !== 'ALL' && (log.nama || '').toLowerCase().trim() !== filterNamaTable.toLowerCase().trim()) {
           return false;
         }
 
@@ -804,7 +928,7 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
 
       return true;
     });
-  }, [logs, selectedDate, printIncludeAllDates, printFollowExtraFilters, filterJabatanTable, filterApprovalTable, searchTerm]);
+  }, [logs, selectedDate, dateFilterMode, filterDateFrom, filterDateTo, printIncludeAllDates, printFollowExtraFilters, filterJabatanTable, filterNamaTable, filterApprovalTable, searchTerm]);
 
   // Hitung jumlah per status pada cakupan Print Preview
   const printStatusCounts = useMemo(() => {
@@ -856,11 +980,21 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
     const isOvertimeOnly =
       printSelectedKeterangan.length === 1 &&
       printSelectedKeterangan[0].toLowerCase() === 'lembur';
-    const filterLabel =
+    const statusFilterPart =
       printSelectedKeterangan.length === 0
         ? 'Semua Status'
         : printSelectedKeterangan.join(', ');
-    const periodLabel = printIncludeAllDates ? 'Semua Tanggal' : selectedDate;
+    const personParts: string[] = [];
+    if (printFollowExtraFilters && filterJabatanTable !== 'ALL') {
+      personParts.push(`Jabatan: ${filterJabatanTable}`);
+    }
+    if (printFollowExtraFilters && filterNamaTable !== 'ALL') {
+      personParts.push(`Nama: ${filterNamaTable}`);
+    }
+    const filterLabel = personParts.length > 0
+      ? `${statusFilterPart} • ${personParts.join(' • ')}`
+      : statusFilterPart;
+    const periodLabel = printIncludeAllDates ? 'Semua Tanggal' : activePeriodLabel;
     const documentTitle = isOvertimeOnly
       ? 'SURAT PERINTAH LEMBUR'
       : 'CATATAN HARIAN & KEHADIRAN MANPOWER';
@@ -875,11 +1009,20 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
       periodLabel,
       documentTitle,
     };
-  }, [printItems, printSelectedKeterangan, printIncludeAllDates, selectedDate]);
+  }, [printItems, printSelectedKeterangan, printIncludeAllDates, activePeriodLabel, printFollowExtraFilters, filterJabatanTable, filterNamaTable]);
 
-  // Ringkasan KPI Harian pada tanggal yang dipilih
+  // Ringkasan KPI sesuai filter tanggal / rentang / jabatan / nama yang aktif
   const dailyStats = useMemo(() => {
-    const listForDate = logs.filter((l) => l.tanggal === selectedDate);
+    const listForDate = logs.filter((l) => {
+      if (!isDateInActiveFilter(l.tanggal)) return false;
+      if (filterJabatanTable !== 'ALL' && (l.jabatan || '').toLowerCase().trim() !== filterJabatanTable.toLowerCase().trim()) {
+        return false;
+      }
+      if (filterNamaTable !== 'ALL' && (l.nama || '').toLowerCase().trim() !== filterNamaTable.toLowerCase().trim()) {
+        return false;
+      }
+      return true;
+    });
     const total = listForDate.length;
     const hadir = listForDate.filter((l) => l.keterangan === 'Hadir').length;
     const sakit = listForDate.filter((l) => l.keterangan === 'Sakit').length;
@@ -914,7 +1057,7 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
       pendingApprovalCount,
       totalLemburHoursDecimal
     };
-  }, [logs, selectedDate]);
+  }, [logs, selectedDate, dateFilterMode, filterDateFrom, filterDateTo, filterJabatanTable, filterNamaTable]);
 
   // Helper Badge Keterangan
   const renderKeteranganBadge = (ket?: string) => {
@@ -932,9 +1075,14 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
   const [isExportingJpg, setIsExportingJpg] = useState(false);
 
   const buildLemburPdfResult = () => {
+    const pdfDateDisplay = printIncludeAllDates
+      ? 'Semua Tanggal'
+      : dateFilterMode === 'RANGE'
+      ? activePeriodLabel
+      : formatDisplayDateIndo(selectedDate);
     return generateSuratPerintahLemburPDF({
-      selectedDate,
-      formattedDate: printIncludeAllDates ? 'Semua Tanggal' : formatDisplayDateIndo(selectedDate),
+      selectedDate: printIncludeAllDates ? 'SEMUA' : dateFilterMode === 'RANGE' ? `${filterDateFrom}_sd_${filterDateTo}` : selectedDate,
+      formattedDate: pdfDateDisplay,
       items: printItems,
       lemburCount: printStats.lemburCount,
       totalLemburHoursDecimal: printStats.totalLemburHoursDecimal,
@@ -1154,10 +1302,16 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
       ];
     });
 
+    const filterSummaryParts = [`Periode: ${activePeriodLabel}`];
+    if (filterJabatanTable !== 'ALL') filterSummaryParts.push(`Jabatan: ${filterJabatanTable}`);
+    if (filterNamaTable !== 'ALL') filterSummaryParts.push(`Nama: ${filterNamaTable}`);
+    const csvPeriodSlug = activePeriodLabel.replace(/[^a-zA-Z0-9_-]+/g, '_');
+    const csvNamaSlug = filterNamaTable !== 'ALL' ? `_${filterNamaTable.replace(/[^a-zA-Z0-9_-]+/g, '_')}` : '';
+
     const csvContent =
       '\uFEFF' +
       `"PT. BATU KALI WELANG AMPUH (ETIKA09) - SURAT PERINTAH LEMBUR & CATATAN HARIAN"\r\n` +
-      `"Tanggal Dipilih: ${selectedDate} | Tanggal Cetak: ${new Date().toLocaleDateString('id-ID')} | Total Data: ${filteredLogs.length} Baris"\r\n\r\n` +
+      `"${filterSummaryParts.join(' | ')} | Tanggal Cetak: ${new Date().toLocaleDateString('id-ID')} | Total Data: ${filteredLogs.length} Baris"\r\n\r\n` +
       [headers.join(','), ...rows.map((r) => r.join(','))].join('\r\n');
 
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -1166,7 +1320,7 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
     link.href = url;
     link.setAttribute(
       'download',
-      `Surat_Perintah_Lembur_PT_BKWA_${selectedDate}.csv`
+      `Surat_Perintah_Lembur_PT_BKWA_${csvPeriodSlug}${csvNamaSlug}.csv`
     );
     document.body.appendChild(link);
     link.click();
@@ -1208,11 +1362,11 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
       {/* 1. KONTROL TANGGAL CATATAN (DATE PICKER & STEPPER) */}
       {/* ========================================================================= */}
       <section className="bg-stone-900/90 border border-stone-800 rounded-2xl p-5 shadow-xl relative overflow-hidden">
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
               <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded bg-amber-500/20 text-amber-400 border border-amber-500/30">
-                DATE PICKER
+                DATE &amp; FILTER
               </span>
               <h2 className="text-base sm:text-lg font-black text-stone-100 font-mono tracking-wide flex items-center gap-2">
                 <Calendar className="w-5 h-5 text-amber-500" />
@@ -1220,81 +1374,264 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
               </h2>
             </div>
             <p className="text-xs text-stone-400">
-              Pilih tanggal untuk melihat, mencatat penugasan lembur, shift kerja, dan mencetak <strong>Surat Perintah Lembur</strong>.
+              Filter berdasarkan tanggal, rentang tanggal, jabatan, maupun nama personil untuk memantau catatan &amp; mencetak <strong>Surat Perintah Lembur</strong>.
             </p>
           </div>
 
-          {/* Date Picker Interactive Widget */}
-          <div className="flex flex-wrap items-center gap-2 bg-stone-950/80 border border-stone-800 p-2 rounded-2xl">
+          {/* Segmented Mode Tanggal */}
+          <div className="inline-flex flex-wrap items-center gap-1 bg-stone-950/80 border border-stone-800 p-1 rounded-xl self-start lg:self-auto">
             <button
               type="button"
-              onClick={() => handleStepDate(-1)}
-              className="p-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-stone-300 hover:text-white border border-stone-800 transition"
-              title="Hari Sebelumnya"
-            >
-              <ChevronLeft className="w-4 h-4" />
-            </button>
-
-            <div className="flex items-center gap-2 px-3 py-1 bg-stone-900 border border-amber-500/40 rounded-xl">
-              <Calendar className="w-4 h-4 text-amber-400" />
-              <input
-                id="input-picker-tanggal-catatan"
-                type="date"
-                value={selectedDate}
-                onChange={(e) => setSelectedDate(e.target.value)}
-                className="bg-transparent text-xs font-mono font-bold text-amber-300 focus:outline-none cursor-pointer [color-scheme:dark]"
-              />
-            </div>
-
-            <button
-              type="button"
-              onClick={() => handleStepDate(1)}
-              className="p-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-stone-300 hover:text-white border border-stone-800 transition"
-              title="Hari Berikutnya"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSelectedDate(todayStr)}
-              className={`px-3 py-2 rounded-xl text-xs font-mono font-bold transition border ${
-                selectedDate === todayStr
-                  ? 'bg-amber-500 text-stone-950 border-amber-500 shadow-sm'
-                  : 'bg-stone-900 text-stone-300 hover:text-white border-stone-800'
+              onClick={() => setDateFilterMode('SINGLE')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition whitespace-nowrap ${
+                dateFilterMode === 'SINGLE'
+                  ? 'bg-amber-500 text-stone-950 shadow-sm'
+                  : 'text-stone-400 hover:text-stone-200 hover:bg-stone-900'
               }`}
             >
-              Hari Ini
+              Per Tanggal
             </button>
-
             <button
               type="button"
-              onClick={() => setFilterAllDates(!filterAllDates)}
-              className={`px-3 py-2 rounded-xl text-xs font-mono font-bold transition border ${
-                filterAllDates
-                  ? 'bg-cyan-500 text-stone-950 border-cyan-400 font-black'
-                  : 'bg-stone-900 text-stone-400 hover:text-stone-200 border-stone-800'
+              onClick={() => setDateFilterMode('RANGE')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition whitespace-nowrap ${
+                dateFilterMode === 'RANGE'
+                  ? 'bg-amber-500 text-stone-950 shadow-sm'
+                  : 'text-stone-400 hover:text-stone-200 hover:bg-stone-900'
               }`}
-              title="Tampilkan catatan semua tanggal"
             >
-              {filterAllDates ? 'Semua Tanggal Aktif' : 'Semua Tanggal'}
+              Rentang Tanggal
+            </button>
+            <button
+              type="button"
+              onClick={() => setDateFilterMode('ALL')}
+              className={`px-3 py-1.5 rounded-lg text-xs font-mono font-bold transition whitespace-nowrap ${
+                dateFilterMode === 'ALL'
+                  ? 'bg-cyan-500 text-stone-950 shadow-sm'
+                  : 'text-stone-400 hover:text-stone-200 hover:bg-stone-900'
+              }`}
+            >
+              Semua Tanggal
             </button>
           </div>
         </div>
 
-        {/* Selected Date Header Ribbon */}
-        <div className="mt-4 pt-3 border-t border-stone-800/80 flex items-center justify-between text-xs text-stone-400 font-mono">
-          <div className="flex items-center gap-2">
-            <span className="text-stone-500">Tanggal Aktif:</span>
+        {/* Bar Kontrol Periode Tanggal + Filter Jabatan & Nama Personil */}
+        <div className="mt-4 bg-stone-950/60 border border-stone-800/80 rounded-xl p-3 flex flex-col xl:flex-row xl:items-end justify-between gap-3">
+          {/* Kontrol Tanggal sesuai Mode */}
+          <div className="space-y-1.5">
+            <label className="text-[10px] font-mono font-bold text-stone-400 uppercase tracking-wider flex items-center gap-1.5">
+              <Calendar className="w-3.5 h-3.5 text-amber-400" />
+              <span>
+                {dateFilterMode === 'SINGLE'
+                  ? 'Pilih Tanggal Catatan'
+                  : dateFilterMode === 'RANGE'
+                  ? 'Rentang Tanggal (Dari — Sampai)'
+                  : 'Cakupan Tanggal'}
+              </span>
+            </label>
+
+            {dateFilterMode === 'SINGLE' && (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleStepDate(-1)}
+                  className="p-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-stone-300 hover:text-white border border-stone-800 transition"
+                  title="Hari Sebelumnya"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+
+                <div className="flex items-center gap-2 px-3 py-1.5 bg-stone-900 border border-amber-500/40 rounded-xl">
+                  <Calendar className="w-4 h-4 text-amber-400 shrink-0" />
+                  <input
+                    id="input-picker-tanggal-catatan"
+                    type="date"
+                    value={selectedDate}
+                    onChange={(e) => setSelectedDate(e.target.value)}
+                    className="bg-transparent text-xs font-mono font-bold text-amber-300 focus:outline-none cursor-pointer [color-scheme:dark]"
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => handleStepDate(1)}
+                  className="p-2 rounded-xl bg-stone-900 hover:bg-stone-800 text-stone-300 hover:text-white border border-stone-800 transition"
+                  title="Hari Berikutnya"
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setSelectedDate(todayStr)}
+                  className={`px-3 py-2 rounded-xl text-xs font-mono font-bold transition border whitespace-nowrap ${
+                    selectedDate === todayStr
+                      ? 'bg-amber-500 text-stone-950 border-amber-500 shadow-sm'
+                      : 'bg-stone-900 text-stone-300 hover:text-white border-stone-800'
+                  }`}
+                >
+                  Hari Ini
+                </button>
+              </div>
+            )}
+
+            {dateFilterMode === 'RANGE' && (
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-2 px-3 py-1.5 bg-stone-900 border border-amber-500/40 rounded-xl">
+                  <span className="text-[10px] font-mono text-stone-400">Dari</span>
+                  <input
+                    id="input-filter-date-from"
+                    type="date"
+                    value={filterDateFrom}
+                    onChange={(e) => setFilterDateFrom(e.target.value)}
+                    className="bg-transparent text-xs font-mono font-bold text-amber-300 focus:outline-none cursor-pointer [color-scheme:dark]"
+                  />
+                </div>
+                <span className="text-stone-500 font-mono text-xs">—</span>
+                <div className="flex items-center gap-2 px-3 py-1.5 bg-stone-900 border border-amber-500/40 rounded-xl">
+                  <span className="text-[10px] font-mono text-stone-400">Sampai</span>
+                  <input
+                    id="input-filter-date-to"
+                    type="date"
+                    value={filterDateTo}
+                    onChange={(e) => setFilterDateTo(e.target.value)}
+                    className="bg-transparent text-xs font-mono font-bold text-amber-300 focus:outline-none cursor-pointer [color-scheme:dark]"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilterDateFrom(monthStartStr);
+                    setFilterDateTo(todayStr);
+                  }}
+                  className="px-2.5 py-2 rounded-xl text-[11px] font-mono font-bold bg-stone-900 hover:bg-stone-800 text-stone-300 hover:text-white border border-stone-800 transition whitespace-nowrap"
+                >
+                  Bulan Ini
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const d = new Date(`${todayStr}T00:00:00`);
+                    d.setDate(d.getDate() - 6);
+                    const y = d.getFullYear();
+                    const m = String(d.getMonth() + 1).padStart(2, '0');
+                    const day = String(d.getDate()).padStart(2, '0');
+                    setFilterDateFrom(`${y}-${m}-${day}`);
+                    setFilterDateTo(todayStr);
+                  }}
+                  className="px-2.5 py-2 rounded-xl text-[11px] font-mono font-bold bg-stone-900 hover:bg-stone-800 text-stone-300 hover:text-white border border-stone-800 transition whitespace-nowrap"
+                >
+                  7 Hari
+                </button>
+              </div>
+            )}
+
+            {dateFilterMode === 'ALL' && (
+              <div className="inline-flex items-center gap-2 px-3 py-2 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-xs font-mono text-cyan-300">
+                <Calendar className="w-3.5 h-3.5 shrink-0" />
+                <span>Menampilkan seluruh tanggal tercatat (input form tetap memakai tanggal {selectedDate}).</span>
+              </div>
+            )}
+          </div>
+
+          {/* Filter Jabatan & Nama Personil */}
+          <div className="flex flex-wrap items-end gap-2.5">
+            <div className="space-y-1.5 min-w-[175px] flex-1 sm:flex-none">
+              <label
+                htmlFor="select-filter-jabatan-top"
+                className="text-[10px] font-mono font-bold text-stone-400 uppercase tracking-wider flex items-center gap-1.5"
+              >
+                <Briefcase className="w-3.5 h-3.5 text-amber-400" />
+                <span>Filter Jabatan</span>
+              </label>
+              <select
+                id="select-filter-jabatan-top"
+                value={filterJabatanTable}
+                onChange={(e) => handleFilterJabatanTableChange(e.target.value)}
+                className="w-full bg-stone-900 border border-stone-700 hover:border-amber-500/50 rounded-xl px-3 py-2 text-xs font-mono text-stone-100 focus:outline-none focus:ring-2 focus:ring-amber-500/50 transition"
+              >
+                <option value="ALL">Semua Jabatan</option>
+                {availableJabatanOptions.map((jab) => (
+                  <option key={jab} value={jab}>
+                    {jab}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-1.5 min-w-[205px] flex-1 sm:flex-none">
+              <label
+                htmlFor="select-filter-nama-top"
+                className="text-[10px] font-mono font-bold text-stone-400 uppercase tracking-wider flex items-center gap-1.5"
+              >
+                <UserCheck className="w-3.5 h-3.5 text-amber-400" />
+                <span>Filter Nama Personil</span>
+              </label>
+              <select
+                id="select-filter-nama-top"
+                value={filterNamaTable}
+                onChange={(e) => setFilterNamaTable(e.target.value)}
+                className="w-full bg-stone-900 border border-stone-700 hover:border-amber-500/50 rounded-xl px-3 py-2 text-xs font-mono text-stone-100 focus:outline-none focus:ring-2 focus:ring-amber-500/50 transition"
+              >
+                <option value="ALL">
+                  Semua Nama ({availableFilterNamaOptions.length})
+                </option>
+                {availableFilterNamaOptions.map((nama) => (
+                  <option key={nama} value={nama}>
+                    {nama}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {hasTopFilterActive && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDateFilterMode('SINGLE');
+                  setFilterDateFrom(monthStartStr);
+                  setFilterDateTo(todayStr);
+                  setFilterJabatanTable('ALL');
+                  setFilterNamaTable('ALL');
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-mono font-bold bg-stone-900 hover:bg-stone-800 text-stone-300 hover:text-white border border-stone-700 transition whitespace-nowrap shrink-0"
+                title="Kembalikan filter ke satu tanggal dan semua personil"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset Filter</span>
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Selected Period & Person Header Ribbon */}
+        <div className="mt-3.5 pt-3 border-t border-stone-800/80 flex flex-wrap items-center justify-between gap-2 text-xs text-stone-400 font-mono">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+            <span className="text-stone-500">Periode Aktif:</span>
             <strong className="text-amber-300 font-bold text-sm">
-              {formatDisplayDateIndo(selectedDate)}
+              {dateFilterMode === 'SINGLE'
+                ? formatDisplayDateIndo(selectedDate)
+                : activePeriodLabel}
             </strong>
-            <span className="text-stone-600">({selectedDate})</span>
+            {dateFilterMode === 'SINGLE' && (
+              <span className="text-stone-600">({selectedDate})</span>
+            )}
+            {filterJabatanTable !== 'ALL' && (
+              <span className="px-2 py-0.5 rounded bg-stone-800 text-amber-200 border border-stone-700 text-[11px]">
+                Jabatan: {filterJabatanTable}
+              </span>
+            )}
+            {filterNamaTable !== 'ALL' && (
+              <span className="px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[11px] font-bold">
+                Nama: {filterNamaTable}
+              </span>
+            )}
           </div>
 
           <div className="flex items-center gap-3">
-            <span className="text-stone-400 hidden sm:inline">
-              Tercatat <strong className="text-stone-200">{dailyStats.total}</strong> personil ({dailyStats.lembur} Lembur)
+            <span className="text-stone-400">
+              Tercatat <strong className="text-stone-200">{dailyStats.total}</strong> catatan ({dailyStats.lembur} Lembur)
             </span>
           </div>
         </div>
@@ -1739,7 +2076,9 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
               </span>
             </div>
             <p className="text-xs text-stone-400 mt-0.5">
-              Menampilkan catatan kehadiran, shift, lembur, dan status dinas personil {filterAllDates ? '(Semua Tanggal)' : `pada tanggal ${selectedDate}`}.
+              Menampilkan catatan kehadiran, shift, lembur, dan status dinas ({activePeriodLabel})
+              {filterJabatanTable !== 'ALL' ? ` • Jabatan: ${filterJabatanTable}` : ''}
+              {filterNamaTable !== 'ALL' ? ` • Nama: ${filterNamaTable}` : ''}.
             </p>
           </div>
 
@@ -1748,7 +2087,7 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
             {/* Filter Jabatan di Tabel */}
             <select
               value={filterJabatanTable}
-              onChange={(e) => setFilterJabatanTable(e.target.value)}
+              onChange={(e) => handleFilterJabatanTableChange(e.target.value)}
               className="bg-stone-800 border border-stone-700 rounded-xl px-2.5 py-1.5 text-xs text-stone-200 focus:outline-none focus:ring-2 focus:ring-amber-500"
             >
               <option value="ALL">Semua Jabatan</option>
@@ -1771,7 +2110,7 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
             </select>
 
             {/* Tombol Setujui Semua (Batch Approve per Tanggal) */}
-            {canEdit && dailyStats.pendingApprovalCount > 0 && !filterAllDates && (
+            {canEdit && dailyStats.pendingApprovalCount > 0 && dateFilterMode === 'SINGLE' && (
               <button
                 type="button"
                 onClick={handleBatchApproveCurrentDate}
@@ -1896,6 +2235,7 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
                 onClick={() => {
                   setSelectedKeteranganFilters([]);
                   setFilterJabatanTable('ALL');
+                  setFilterNamaTable('ALL');
                   setFilterApprovalTable('ALL');
                   setSearchTerm('');
                 }}
@@ -2222,7 +2562,8 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
                   <td colSpan={12} className="py-12 text-center text-stone-400 text-xs">
                     <div className="space-y-1">
                       <p className="font-bold text-stone-300">
-                        Belum ada catatan harian / penugasan lembur {filterAllDates ? '' : `untuk tanggal ${selectedDate}`}.
+                        Belum ada catatan harian / penugasan lembur untuk filter {activePeriodLabel}
+                        {filterNamaTable !== 'ALL' ? ` — ${filterNamaTable}` : ''}.
                       </p>
                       <p className="text-stone-500">
                         Gunakan form di atas untuk mencatat kehadiran, jam kerja, atau status personil.
@@ -2251,7 +2592,7 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
                     PREVIEW CETAK: {printStats.documentTitle}
                   </h3>
                   <span className="text-[11px] text-stone-600 font-mono">
-                    PT. BATU KALI WELANG AMPUH (ETIKA09) • {printIncludeAllDates ? 'Semua Tanggal' : `Tanggal: ${formatDisplayDateIndo(selectedDate)}`} • Filter: {printStats.filterLabel}
+                    PT. BATU KALI WELANG AMPUH (ETIKA09) • {printStats.periodLabel} • Filter: {printStats.filterLabel}
                   </span>
                 </div>
               </div>
@@ -2458,7 +2799,7 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
                 </div>
               </div>
 
-              {(hasExtraTableFilters || filterAllDates) && (
+              {(hasExtraTableFilters || dateFilterMode !== 'SINGLE') && (
                 <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-stone-200/80 text-[11px] font-mono">
                   <span className="text-stone-500">Opsi Sinkronisasi Tabel:</span>
                   {hasExtraTableFilters && (
@@ -2471,10 +2812,12 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
                           : 'bg-white text-stone-600 border-stone-300 hover:bg-stone-100'
                       }`}
                     >
-                      {printFollowExtraFilters ? 'Filter Jabatan/Approval/Cari Aktif' : 'Abaikan Filter Jabatan/Approval/Cari'}
+                      {printFollowExtraFilters
+                        ? 'Filter Jabatan/Nama/Approval/Cari Aktif'
+                        : 'Abaikan Filter Jabatan/Nama/Approval/Cari'}
                     </button>
                   )}
-                  {filterAllDates && (
+                  {dateFilterMode !== 'SINGLE' && (
                     <button
                       type="button"
                       onClick={() => setPrintIncludeAllDates(!printIncludeAllDates)}
@@ -2484,7 +2827,11 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
                           : 'bg-white text-stone-600 border-stone-300 hover:bg-stone-100'
                       }`}
                     >
-                      {printIncludeAllDates ? 'Cetak Semua Tanggal' : `Hanya Tanggal ${selectedDate}`}
+                      {printIncludeAllDates
+                        ? 'Cetak Semua Tanggal'
+                        : dateFilterMode === 'RANGE'
+                        ? `Sesuai Rentang (${activePeriodLabel})`
+                        : `Hanya Tanggal ${selectedDate}`}
                     </button>
                   )}
                 </div>
@@ -2516,7 +2863,7 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
                       {printStats.documentTitle}
                     </h3>
                     <p className="text-[10px] text-stone-700 font-mono">
-                      DIVISI OPERATION &amp; WORKSHOP — QUARRY PURWOSARI, PASURUAN • {printIncludeAllDates ? 'Periode: Semua Tanggal' : `Tanggal: ${formatDisplayDateIndo(selectedDate)} (${selectedDate})`} • Filter Status: {printStats.filterLabel}
+                      DIVISI OPERATION &amp; WORKSHOP — QUARRY PURWOSARI, PASURUAN • Periode: {printStats.periodLabel} • Filter Status: {printStats.filterLabel}
                     </p>
                   </div>
                   <div className="header-spacer hidden sm:block" aria-hidden="true" />
@@ -2586,7 +2933,7 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
                               <span className="text-[9px] text-stone-600 font-mono block">
                                 {item.jabatan || 'Workshop'}
                                 {item.nik ? ` • NIK: ${item.nik}` : ''}
-                                {printIncludeAllDates && item.tanggal ? ` • ${item.tanggal}` : ''}
+                                {(printIncludeAllDates || dateFilterMode === 'RANGE') && item.tanggal ? ` • ${item.tanggal}` : ''}
                               </span>
                             </td>
 
@@ -2744,9 +3091,13 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
                         const slug = printSelectedKeterangan.length > 0
                           ? `_${printSelectedKeterangan.join('_').replace(/[^a-zA-Z0-9]+/g, '_')}`
                           : '';
+                        const periodSlug = (printIncludeAllDates ? 'SEMUA' : dateFilterMode === 'RANGE' ? `${filterDateFrom}_sd_${filterDateTo}` : selectedDate).replace(/[^a-zA-Z0-9_-]+/g, '_');
+                        const namaSlug = printFollowExtraFilters && filterNamaTable !== 'ALL'
+                          ? `_${filterNamaTable.replace(/[^a-zA-Z0-9_-]+/g, '_')}`
+                          : '';
                         handleDirectPrintElement(
                           'printable-lembur-area',
-                          `${printStats.isOvertimeOnly ? 'Surat_Perintah_Lembur' : 'Catatan_Harian_Manpower'}_PT_BATU_KALI_WELANG_AMPUH_ETIKA09${slug}_${selectedDate}`
+                          `${printStats.isOvertimeOnly ? 'Surat_Perintah_Lembur' : 'Catatan_Harian_Manpower'}_PT_BATU_KALI_WELANG_AMPUH_ETIKA09${slug}${namaSlug}_${periodSlug}`
                         );
                       }}
                       className="flex items-center gap-2 px-5 py-2 rounded-xl text-xs font-bold text-stone-950 bg-amber-500 hover:bg-amber-400 transition shadow-md shadow-amber-500/20 active:scale-95 whitespace-nowrap disabled:opacity-50 disabled:cursor-not-allowed"
