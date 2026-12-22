@@ -23,6 +23,7 @@ import {
   ClipboardCheck,
   Boxes,
   Disc,
+  Sliders,
 } from 'lucide-react';
 import { getSavedSpreadsheetId } from '../services/googleSheets';
 import { canUserViewModule, isDeveloper } from '../utils/storage';
@@ -35,6 +36,7 @@ interface NavbarProps {
   onOpenAccessControl?: () => void;
   onOpenGoogleSheetsSync?: () => void;
   onOpenCloudSync?: () => void;
+  onOpenSettings?: () => void;
   isSimulating?: boolean;
   onExitSimulation?: () => void;
   activeModuleId?: number;
@@ -49,6 +51,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenAccessControl,
   onOpenGoogleSheetsSync,
   onOpenCloudSync,
+  onOpenSettings,
   isSimulating,
   onExitSimulation,
   activeModuleId = 0,
@@ -56,6 +59,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   onSelectModule,
 }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [desktopMenuOpen, setDesktopMenuOpen] = useState(false);
   const [syncStatus, setSyncStatus] = useState<SyncStatus>(() => getSyncStatus());
 
   const isAdmin = currentUser.role === 'ADMIN';
@@ -178,7 +182,7 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   return (
     <>
-      <header className="sticky top-0 z-40 w-full max-w-full bg-stone-900/95 backdrop-blur-md border-b border-stone-800 shadow-xl shadow-stone-950/40">
+      <header className="sticky top-0 z-40 w-full max-w-full pt-safe bg-white/95 dark:bg-stone-900/95 backdrop-blur-md border-b border-stone-200 dark:border-stone-800 shadow-sm dark:shadow-xl dark:shadow-stone-950/40 transition-colors">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between gap-2 sm:gap-4 h-14 sm:h-16 lg:h-20 min-w-0">
             {/* Brand & Header Title */}
@@ -194,11 +198,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                 </div>
               </button>
               <div className="flex flex-col min-w-0">
-                <h1 className="font-extrabold tracking-tight text-stone-100 text-xs sm:text-base lg:text-lg font-mono truncate">
+                <h1 className="font-extrabold tracking-tight text-stone-900 dark:text-stone-100 text-xs sm:text-base lg:text-lg font-mono truncate">
                   Maintenance Management System
                 </h1>
                 <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
-                  <span className="text-[10px] sm:text-xs font-bold text-amber-500 truncate">
+                  <span className="text-[10px] sm:text-xs font-bold text-amber-600 dark:text-amber-500 truncate">
                     PT BATU KALI WELANG AMPUH
                   </span>
                   <span className="text-stone-600 hidden sm:inline">•</span>
@@ -303,23 +307,85 @@ export const Navbar: React.FC<NavbarProps> = ({
 
               <div className="text-right flex flex-col items-end shrink-0">
                 <div className="flex items-center gap-1.5">
-                  <span className="text-[11px] text-stone-400 font-medium">Selamat Datang,</span>
+                  <span className="text-[11px] text-stone-500 dark:text-stone-400 font-medium">Selamat Datang,</span>
                   {renderTierBadge()}
                 </div>
-                <p className="text-sm font-bold text-stone-100 font-mono leading-tight max-w-[160px] truncate">
+                <p className="text-sm font-bold text-stone-900 dark:text-stone-100 font-mono leading-tight max-w-[160px] truncate">
                   {displayName}
                 </p>
               </div>
 
-              <button
-                id="btn-nav-logout"
-                type="button"
-                onClick={onLogout}
-                className="p-2.5 rounded-xl text-stone-400 hover:text-red-400 hover:bg-stone-800 border border-stone-800 transition shrink-0"
-                title="Keluar / Ganti Akun"
-              >
-                <LogOut className="w-4 h-4" />
-              </button>
+              {/* Desktop Right-Top Menu Dropdown (Contains Pengaturan) */}
+              <div className="relative shrink-0">
+                <button
+                  id="btn-nav-desktop-menu"
+                  type="button"
+                  onClick={() => setDesktopMenuOpen((prev) => !prev)}
+                  className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold text-stone-800 dark:text-amber-300 bg-stone-100 hover:bg-stone-200 dark:bg-stone-800/90 dark:hover:bg-stone-700 border border-stone-300 dark:border-stone-700 transition whitespace-nowrap shrink-0"
+                  title="Buka Menu & Pengaturan Tampilan"
+                  aria-expanded={desktopMenuOpen}
+                >
+                  <Menu className="w-4 h-4" />
+                  <span>Menu</span>
+                </button>
+
+                {desktopMenuOpen && (
+                  <>
+                    <div
+                      className="fixed inset-0 z-40"
+                      onClick={() => setDesktopMenuOpen(false)}
+                    />
+                    <div className="absolute right-0 mt-2 w-64 z-50 rounded-2xl bg-white dark:bg-stone-900 border border-stone-200 dark:border-stone-700 shadow-2xl p-2 space-y-1">
+                      {onOpenSettings && (
+                        <button
+                          id="btn-nav-settings-desktop"
+                          type="button"
+                          onClick={() => {
+                            setDesktopMenuOpen(false);
+                            onOpenSettings();
+                          }}
+                          className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-bold text-stone-900 dark:text-stone-100 hover:bg-amber-50 dark:hover:bg-stone-800 transition text-left"
+                        >
+                          <span className="flex items-center gap-2.5">
+                            <Sliders className="w-4 h-4 text-amber-500" />
+                            <span>Pengaturan</span>
+                          </span>
+                          <ChevronRight className="w-3.5 h-3.5 text-stone-400" />
+                        </button>
+                      )}
+                      {onOpenAccessControl && isAdmin && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setDesktopMenuOpen(false);
+                            onOpenAccessControl();
+                          }}
+                          className="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-semibold text-stone-700 dark:text-stone-200 hover:bg-stone-100 dark:hover:bg-stone-800 transition text-left"
+                        >
+                          <span className="flex items-center gap-2.5">
+                            <ShieldCheck className="w-4 h-4 text-amber-500" />
+                            <span>Hak Akses User</span>
+                          </span>
+                          <ChevronRight className="w-3.5 h-3.5 text-stone-400" />
+                        </button>
+                      )}
+                      <div className="my-1 border-t border-stone-200 dark:border-stone-800" />
+                      <button
+                        id="btn-nav-logout"
+                        type="button"
+                        onClick={() => {
+                          setDesktopMenuOpen(false);
+                          onLogout();
+                        }}
+                        className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-bold text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition text-left"
+                      >
+                        <LogOut className="w-4 h-4" />
+                        <span>Keluar / Ganti Akun</span>
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
             </div>
 
             {/* Mobile & Tablet Compact Controls (< lg) */}
@@ -372,23 +438,23 @@ export const Navbar: React.FC<NavbarProps> = ({
             className="fixed inset-0 bg-black/75 backdrop-blur-sm"
             onClick={() => setMobileMenuOpen(false)}
           />
-          <aside className="relative z-10 w-[86vw] max-w-sm h-full bg-stone-900 border-l border-stone-800 shadow-2xl flex flex-col overflow-hidden">
+          <aside className="relative z-10 w-[86vw] max-w-sm h-full bg-white dark:bg-stone-900 text-stone-900 dark:text-stone-100 border-l border-stone-200 dark:border-stone-800 shadow-2xl flex flex-col overflow-hidden">
             {/* Drawer Header */}
-            <div className="p-4 border-b border-stone-800 flex items-center justify-between bg-stone-950/70">
+            <div className="p-4 pt-safe border-b border-stone-200 dark:border-stone-800 flex items-center justify-between bg-stone-50 dark:bg-stone-950/70">
               <div className="flex items-center gap-2.5 min-w-0">
                 <BkwaLogo size="sm" variant="card" />
                 <div className="min-w-0">
                   <div className="flex items-center gap-1.5">
-                    <p className="text-xs font-bold text-stone-100 font-mono truncate">{displayName}</p>
+                    <p className="text-xs font-bold text-stone-900 dark:text-stone-100 font-mono truncate">{displayName}</p>
                     {renderTierBadge()}
                   </div>
-                  <p className="text-[11px] text-stone-400 truncate">{currentUser.email}</p>
+                  <p className="text-[11px] text-stone-500 dark:text-stone-400 truncate">{currentUser.email}</p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(false)}
-                className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-xl bg-stone-800 text-stone-300 hover:text-white border border-stone-700"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl bg-stone-200 dark:bg-stone-800 text-stone-700 dark:text-stone-300 hover:text-stone-900 dark:hover:text-white border border-stone-300 dark:border-stone-700"
                 aria-label="Tutup Menu"
               >
                 <X className="w-5 h-5" />
@@ -399,9 +465,27 @@ export const Navbar: React.FC<NavbarProps> = ({
             <div className="flex-1 overflow-y-auto p-4 space-y-5">
               {/* Quick Home & Utilities */}
               <div className="space-y-2">
-                <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-stone-400 block px-1">
-                  Navigasi & Sinkronisasi
+                <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-stone-500 dark:text-stone-400 block px-1">
+                  Navigasi &amp; Pengaturan
                 </span>
+
+                {onOpenSettings && (
+                  <button
+                    id="btn-nav-settings-mobile"
+                    type="button"
+                    onClick={() => {
+                      setMobileMenuOpen(false);
+                      onOpenSettings();
+                    }}
+                    className="w-full min-h-[46px] flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold bg-amber-50 dark:bg-amber-500/15 border border-amber-300 dark:border-amber-500/40 text-amber-800 dark:text-amber-200 transition"
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <Sliders className="w-4 h-4 text-amber-600 dark:text-amber-400" />
+                      <span>Pengaturan (Tema, Device &amp; Logo)</span>
+                    </span>
+                    <ChevronRight className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                  </button>
+                )}
 
                 {onGoHome && (
                   <button
@@ -412,15 +496,15 @@ export const Navbar: React.FC<NavbarProps> = ({
                     }}
                     className={`w-full min-h-[44px] flex items-center justify-between px-3.5 py-2.5 rounded-xl text-xs font-bold border transition ${
                       activeModuleId === 0
-                        ? 'bg-amber-500/15 border-amber-500/50 text-amber-300'
-                        : 'bg-stone-800/80 border-stone-700 text-stone-200 hover:bg-stone-800'
+                        ? 'bg-amber-500/15 border-amber-500/50 text-amber-700 dark:text-amber-300'
+                        : 'bg-stone-100 dark:bg-stone-800/80 border-stone-200 dark:border-stone-700 text-stone-800 dark:text-stone-200'
                     }`}
                   >
                     <span className="flex items-center gap-2.5">
-                      <Home className="w-4 h-4 text-amber-400" />
+                      <Home className="w-4 h-4 text-amber-500 dark:text-amber-400" />
                       <span>Menu Utama Aplikasi</span>
                     </span>
-                    <ChevronRight className="w-4 h-4 text-stone-500" />
+                    <ChevronRight className="w-4 h-4 text-stone-400 dark:text-stone-500" />
                   </button>
                 )}
 
@@ -541,14 +625,14 @@ export const Navbar: React.FC<NavbarProps> = ({
             </div>
 
             {/* Drawer Footer */}
-            <div className="p-4 border-t border-stone-800 bg-stone-950/80">
+            <div className="p-4 pb-safe border-t border-stone-200 dark:border-stone-800 bg-stone-50 dark:bg-stone-950/80">
               <button
                 type="button"
                 onClick={() => {
                   setMobileMenuOpen(false);
                   onLogout();
                 }}
-                className="w-full min-h-[44px] flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold text-rose-300 bg-rose-950/50 hover:bg-rose-900/60 border border-rose-800/70 transition"
+                className="w-full min-h-[44px] flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold text-rose-600 dark:text-rose-300 bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 dark:hover:bg-rose-900/60 border border-rose-200 dark:border-rose-800/70 transition"
               >
                 <LogOut className="w-4 h-4" />
                 <span>Keluar / Ganti Akun</span>

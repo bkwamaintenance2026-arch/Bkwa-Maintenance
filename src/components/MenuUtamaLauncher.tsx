@@ -256,26 +256,26 @@ export const MenuUtamaLauncher: React.FC<MenuUtamaLauncherProps> = ({
   return (
     <div className="space-y-6 sm:space-y-8 animate-fadeIn">
       {/* 1. Header Profile & Role Overview Banner */}
-      <div className="relative overflow-hidden bg-stone-900/90 border border-stone-800 rounded-2xl sm:rounded-3xl p-4 sm:p-6 lg:p-8 shadow-2xl backdrop-blur-md">
+      <div className="relative overflow-hidden bg-white dark:bg-stone-900/90 border border-stone-200 dark:border-stone-800 rounded-2xl sm:rounded-3xl p-4 sm:p-6 lg:p-8 shadow-sm dark:shadow-2xl backdrop-blur-md transition-colors">
         <div className="absolute -right-16 -bottom-16 w-64 h-64 bg-amber-500/5 rounded-full blur-3xl pointer-events-none" />
         
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 sm:gap-6 relative z-10 min-w-0">
           <div className="flex items-start sm:items-center gap-3 sm:gap-4 min-w-0">
-            <div className="shrink-0 p-1 bg-stone-950 rounded-2xl border border-stone-800 shadow-xl hidden sm:block">
+            <div className="shrink-0 p-1 bg-stone-100 dark:bg-stone-950 rounded-2xl border border-stone-200 dark:border-stone-800 shadow-sm dark:shadow-xl hidden sm:block">
               <BkwaLogo size="md" variant="card" />
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 mb-1.5 min-w-0">
                 {renderRoleBadge()}
-                <span className="text-[11px] font-mono text-stone-400 px-2 py-0.5 rounded bg-stone-950 border border-stone-800 max-w-full truncate">
+                <span className="text-[11px] font-mono text-stone-600 dark:text-stone-400 px-2 py-0.5 rounded bg-stone-100 dark:bg-stone-950 border border-stone-200 dark:border-stone-800 max-w-full truncate">
                   {currentUser.email}
                 </span>
               </div>
-              <h1 className="text-lg sm:text-2xl font-black text-stone-100 font-mono tracking-wide">
+              <h1 className="text-lg sm:text-2xl font-black text-stone-900 dark:text-stone-100 font-mono tracking-wide">
                 MENU UTAMA APLIKASI
               </h1>
-              <p className="text-xs sm:text-sm text-stone-400 mt-1 max-w-2xl">
-                Selamat datang, <span className="text-amber-400 font-bold">{currentUser.fullName}</span>. 
+              <p className="text-xs sm:text-sm text-stone-600 dark:text-stone-400 mt-1 max-w-2xl">
+                Selamat datang, <span className="text-amber-600 dark:text-amber-400 font-bold">{currentUser.fullName}</span>. 
                 Pilih modul di bawah untuk mulai mengelola unit, pemeriksaan harian P2H, atau memantau pemeliharaan quarry.
               </p>
             </div>
@@ -327,45 +327,45 @@ export const MenuUtamaLauncher: React.FC<MenuUtamaLauncherProps> = ({
         </div>
 
         {/* Quick KPI Summary Bar */}
-        <div className="mt-6 pt-6 border-t border-stone-800/80 grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <div className="bg-stone-950/60 border border-stone-800/70 rounded-2xl p-3">
-            <span className="text-[10px] font-mono uppercase text-stone-400 tracking-wider block">Total Aset Unit</span>
-            <span className="text-lg font-black text-amber-400 font-mono">{totalUnits}</span>
-            <span className="text-[10px] text-stone-400 block mt-0.5">Heavy Equipment & Plant</span>
+        <div className="mt-6 pt-6 border-t border-stone-200 dark:border-stone-800/80 grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div className="bg-stone-50 dark:bg-stone-950/60 border border-stone-200 dark:border-stone-800/70 rounded-2xl p-3">
+            <span className="text-[10px] font-mono uppercase text-stone-500 dark:text-stone-400 tracking-wider block">Total Aset Unit</span>
+            <span className="text-lg font-black text-amber-600 dark:text-amber-400 font-mono tabular-nums">{totalUnits}</span>
+            <span className="text-[10px] text-stone-500 dark:text-stone-400 block mt-0.5">Heavy Equipment &amp; Plant</span>
           </div>
 
-          <div className="bg-stone-950/60 border border-stone-800/70 rounded-2xl p-3">
-            <span className="text-[10px] font-mono uppercase text-stone-400 tracking-wider block">Manpower Personil</span>
-            <span className="text-lg font-black text-blue-400 font-mono">{totalManpower}</span>
-            <span className="text-[10px] text-stone-400 block mt-0.5">Operator, Driver & Mekanik</span>
+          <div className="bg-stone-50 dark:bg-stone-950/60 border border-stone-200 dark:border-stone-800/70 rounded-2xl p-3">
+            <span className="text-[10px] font-mono uppercase text-stone-500 dark:text-stone-400 tracking-wider block">Manpower Personil</span>
+            <span className="text-lg font-black text-blue-600 dark:text-blue-400 font-mono tabular-nums">{totalManpower}</span>
+            <span className="text-[10px] text-stone-500 dark:text-stone-400 block mt-0.5">Operator, Driver &amp; Mekanik</span>
           </div>
 
-          <div className="bg-stone-950/60 border border-stone-800/70 rounded-2xl p-3">
-            <span className="text-[10px] font-mono uppercase text-stone-400 tracking-wider block">Status Maintenance</span>
-            <span className={`text-lg font-black font-mono ${activeBreakdowns > 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
+          <div className="bg-stone-50 dark:bg-stone-950/60 border border-stone-200 dark:border-stone-800/70 rounded-2xl p-3">
+            <span className="text-[10px] font-mono uppercase text-stone-500 dark:text-stone-400 tracking-wider block">Status Maintenance</span>
+            <span className={`text-lg font-black font-mono tabular-nums ${activeBreakdowns > 0 ? 'text-rose-600 dark:text-rose-400' : 'text-emerald-600 dark:text-emerald-400'}`}>
               {activeBreakdowns > 0 ? `${activeBreakdowns} Breakdown` : 'Semua Siap'}
             </span>
-            <span className="text-[10px] text-stone-400 block mt-0.5">Physical Availability (PA)</span>
+            <span className="text-[10px] text-stone-500 dark:text-stone-400 block mt-0.5">Physical Availability (PA)</span>
           </div>
 
-          <div className="bg-stone-950/60 border border-stone-800/70 rounded-2xl p-3">
-            <span className="text-[10px] font-mono uppercase text-stone-400 tracking-wider block">Pemeriksaan P2H</span>
-            <span className="text-lg font-black text-teal-400 font-mono">{totalP2H}</span>
-            <span className="text-[10px] text-stone-400 block mt-0.5">Laporan Harian Tersimpan</span>
+          <div className="bg-stone-50 dark:bg-stone-950/60 border border-stone-200 dark:border-stone-800/70 rounded-2xl p-3">
+            <span className="text-[10px] font-mono uppercase text-stone-500 dark:text-stone-400 tracking-wider block">Pemeriksaan P2H</span>
+            <span className="text-lg font-black text-teal-600 dark:text-teal-400 font-mono tabular-nums">{totalP2H}</span>
+            <span className="text-[10px] text-stone-500 dark:text-stone-400 block mt-0.5">Laporan Harian Tersimpan</span>
           </div>
         </div>
       </div>
 
-      {/* 2. Grid of 5 Modules - Clean & Structured */}
+      {/* 2. Grid of 8 Modules - Clean & Structured */}
       <div>
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1 mb-3.5 sm:mb-4">
           <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
-            <h2 className="text-xs sm:text-sm font-mono font-bold uppercase tracking-wider text-stone-300">
+            <span className="w-2 h-2 rounded-full bg-amber-500 dark:bg-amber-400" />
+            <h2 className="text-xs sm:text-sm font-mono font-bold uppercase tracking-wider text-stone-700 dark:text-stone-300">
               Daftar Modul Operasional PT BKWA
             </h2>
           </div>
-          <span className="text-[11px] sm:text-xs text-stone-400 font-mono">
+          <span className="text-[11px] sm:text-xs text-stone-500 dark:text-stone-400 font-mono">
             Ketuk kartu untuk membuka modul
           </span>
         </div>
@@ -384,10 +384,10 @@ export const MenuUtamaLauncher: React.FC<MenuUtamaLauncherProps> = ({
                     onSelectModule(m.id);
                   }
                 }}
-                className={`group relative rounded-3xl border transition-all duration-300 overflow-hidden flex flex-col justify-between ${
+                className={`group relative rounded-3xl border transition-all duration-200 overflow-hidden flex flex-col justify-between ${
                   isAccessible
-                    ? 'bg-stone-900/90 hover:bg-stone-850 border-stone-800 hover:border-stone-700 cursor-pointer shadow-xl hover:shadow-2xl hover:translate-y-[-2px]'
-                    : 'bg-stone-950/60 border-stone-850 opacity-60 cursor-not-allowed'
+                    ? 'bg-white dark:bg-stone-900/90 hover:border-amber-500/50 border-stone-200 dark:border-stone-800 cursor-pointer shadow-sm dark:shadow-xl hover:shadow-md dark:hover:shadow-2xl'
+                    : 'bg-stone-100 dark:bg-stone-950/60 border-stone-200 dark:border-stone-800 opacity-60 cursor-not-allowed'
                 }`}
               >
                 {/* Ambient Top Glow */}
@@ -397,43 +397,43 @@ export const MenuUtamaLauncher: React.FC<MenuUtamaLauncherProps> = ({
                   {/* Top Bar inside Card */}
                   <div className="flex items-center justify-between mb-4">
                     <div className="flex items-center gap-2.5">
-                      <div className={`w-11 h-11 rounded-2xl flex items-center justify-center border shadow-lg ${
-                        isAccessible ? m.borderColor + ' bg-stone-950' : 'border-stone-800 bg-stone-950'
+                      <div className={`w-11 h-11 rounded-2xl flex items-center justify-center border shadow-sm ${
+                        isAccessible ? m.borderColor + ' bg-stone-50 dark:bg-stone-950' : 'border-stone-200 dark:border-stone-800 bg-stone-100 dark:bg-stone-950'
                       }`}>
-                        <Icon className={`w-5 h-5 ${isAccessible ? 'text-' + m.color + '-400' : 'text-stone-500'}`} />
+                        <Icon className={`w-5 h-5 ${isAccessible ? 'text-' + m.color + '-500 dark:text-' + m.color + '-400' : 'text-stone-400 dark:text-stone-500'}`} />
                       </div>
                       <div>
                         <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded border ${m.badgeColor}`}>
                           {m.code}
                         </span>
-                        <span className="text-[11px] font-mono text-stone-400 block mt-0.5">
+                        <span className="text-[11px] font-mono text-stone-500 dark:text-stone-400 block mt-0.5">
                           {m.statLabel}
                         </span>
                       </div>
                     </div>
 
                     {!isAccessible && (
-                      <div className="flex items-center gap-1 text-[11px] text-stone-400 font-mono bg-stone-950 px-2 py-1 rounded-xl border border-stone-800">
-                        <Lock className="w-3 h-3 text-stone-400" />
+                      <div className="flex items-center gap-1 text-[11px] text-stone-500 dark:text-stone-400 font-mono bg-stone-100 dark:bg-stone-950 px-2 py-1 rounded-xl border border-stone-200 dark:border-stone-800">
+                        <Lock className="w-3 h-3" />
                         <span>Terkunci</span>
                       </div>
                     )}
                   </div>
 
                   {/* Title & Subtitle */}
-                  <h3 className="text-base font-black text-stone-100 font-mono group-hover:text-amber-400 transition-colors">
+                  <h3 className="text-base font-black text-stone-900 dark:text-stone-100 font-mono group-hover:text-amber-600 dark:group-hover:text-amber-400 transition-colors">
                     {m.title}
                   </h3>
-                  <p className="text-xs font-semibold text-stone-300 mt-0.5">
+                  <p className="text-xs font-semibold text-stone-700 dark:text-stone-300 mt-0.5">
                     {m.subtitle}
                   </p>
-                  <p className="text-xs text-stone-400 mt-2.5 line-clamp-2 leading-relaxed">
+                  <p className="text-xs text-stone-500 dark:text-stone-400 mt-2.5 line-clamp-2 leading-relaxed">
                     {m.desc}
                   </p>
                 </div>
 
                 {/* Bottom Access Status & Action Bar */}
-                <div className="px-5 sm:px-6 py-3.5 bg-stone-950/80 border-t border-stone-800/80 flex items-center justify-between text-xs font-mono relative z-10">
+                <div className="px-5 sm:px-6 py-3.5 bg-stone-50 dark:bg-stone-950/80 border-t border-stone-200 dark:border-stone-800/80 flex items-center justify-between text-xs font-mono relative z-10">
                   <div className="flex items-center gap-2 text-[11px]">
                     {isAccessible ? (
                       <>

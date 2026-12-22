@@ -1,20 +1,60 @@
 <!doctype html>
-<html lang="id">
+<html lang="id" class="dark" data-theme="night">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0c0a09" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="BKWA Maint" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/pwa-192x192.png" />
+    <link rel="manifest" href="/manifest.webmanifest" />
     <title>PT BKWA Maintenance System</title>
     <meta name="description" content="Sistem Informasi & Manajemen Maintenance Unit PT BATU KALI WELANG AMPUH terintegrasi Google Sheets dengan 7 modul: Registrasi Asset, Data Manpower, Database Maintenance & Dashboard, FOG Logistik BBM/Oli (termasuk Out Field Fuel Used SPBU Luar), Form P2H Unit, Inventory Spare Part, dan Tyre Management System dengan kontrol hak akses granular developer." />
     <meta property="og:title" content="PT BKWA Maintenance System" />
     <meta property="og:description" content="Sistem Informasi & Manajemen Maintenance Unit PT BATU KALI WELANG AMPUH terintegrasi Google Sheets dengan 7 modul: Registrasi Asset, Data Manpower, Database Maintenance & Dashboard, FOG Logistik BBM/Oli (termasuk Out Field Fuel Used SPBU Luar), Form P2H Unit, Inventory Spare Part, dan Tyre Management System dengan kontrol hak akses granular developer." />
     <meta property="og:type" content="website" />
+    <script>
+      (function () {
+        try {
+          var raw = window.localStorage && localStorage.getItem('bkwa_display_settings_v1');
+          var parsed = raw ? JSON.parse(raw) : null;
+          var theme = parsed && parsed.theme === 'day' ? 'day' : 'night';
+          var root = document.documentElement;
+          if (theme === 'night') {
+            root.classList.add('dark');
+          } else {
+            root.classList.remove('dark');
+          }
+          root.setAttribute('data-theme', theme);
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', theme === 'day' ? '#fafaf9' : '#0c0a09');
+
+          var ua = (navigator && navigator.userAgent) || '';
+          var isIOS = /iPhone|iPad|iPod/i.test(ua) || (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1);
+          if (isIOS) root.setAttribute('data-ios', 'true');
+
+          var pref = parsed && parsed.deviceMode ? parsed.deviceMode : 'auto';
+          var w = window.innerWidth || 1280;
+          var mode = pref;
+          if (mode === 'auto') {
+            mode = w < 768 ? 'mobile-lite' : w < 1180 ? 'tablet' : 'desktop';
+          }
+          root.setAttribute('data-device-mode', mode);
+          root.setAttribute('data-device-pref', pref);
+        } catch (e) {
+          document.documentElement.classList.add('dark');
+        }
+      })();
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
   </head>
-  <body class="bg-stone-900 text-stone-100 antialiased selection:bg-amber-600 selection:text-white">
+  <body class="bg-stone-50 text-stone-900 dark:bg-stone-950 dark:text-stone-100 antialiased selection:bg-amber-600 selection:text-white">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
-

@@ -91,6 +91,8 @@ import { BkwaLogo } from './components/BkwaLogo';
 import { AccessControlModal } from './components/admin/AccessControlModal';
 import { GoogleSheetsSyncModal } from './components/admin/GoogleSheetsSyncModal';
 import { CloudSyncModal } from './components/admin/CloudSyncModal';
+import { SettingsModal } from './components/admin/SettingsModal';
+import { applyDisplaySettingsToDom, getDisplaySettings } from './utils/displaySettings';
 import {
   setupRealtimeFirestoreListeners,
   cleanLocalDuplicates,
@@ -135,6 +137,7 @@ export default function App() {
   const [isAccessControlOpen, setIsAccessControlOpen] = useState<boolean>(false);
   const [isGoogleSheetsSyncOpen, setIsGoogleSheetsSyncOpen] = useState<boolean>(false);
   const [isCloudSyncOpen, setIsCloudSyncOpen] = useState<boolean>(false);
+  const [isSettingsOpen, setIsSettingsOpen] = useState<boolean>(false);
   const [originalAdminUser, setOriginalAdminUser] = useState<UserAccount | null>(null);
 
   // Toast notification
@@ -185,9 +188,15 @@ export default function App() {
       refreshAllData();
     };
 
+    const handleViewportChange = () => {
+      applyDisplaySettingsToDom(getDisplaySettings());
+    };
+
     window.addEventListener('bkwa-user-session-updated', handleSessionUpdated);
     window.addEventListener('bkwa-users-updated', handleSessionUpdated);
     window.addEventListener('bkwa-firestore-synced', handleFirestoreSyncedEvent);
+    window.addEventListener('resize', handleViewportChange);
+    window.addEventListener('orientationchange', handleViewportChange);
 
     return () => {
       unsubFirestore();
@@ -195,6 +204,8 @@ export default function App() {
       window.removeEventListener('bkwa-user-session-updated', handleSessionUpdated);
       window.removeEventListener('bkwa-users-updated', handleSessionUpdated);
       window.removeEventListener('bkwa-firestore-synced', handleFirestoreSyncedEvent);
+      window.removeEventListener('resize', handleViewportChange);
+      window.removeEventListener('orientationchange', handleViewportChange);
     };
   }, []);
 
@@ -715,17 +726,18 @@ export default function App() {
   }
 
   return (
-    <div className="min-h-dvh w-full max-w-full overflow-x-clip bg-stone-950 text-stone-100 flex flex-col selection:bg-amber-600 selection:text-white font-sans antialiased">
+    <div className="min-h-dvh w-full max-w-full overflow-x-clip bg-stone-50 text-stone-900 dark:bg-stone-950 dark:text-stone-100 flex flex-col selection:bg-amber-600 selection:text-white font-sans antialiased transition-colors">
       {/* Toast Notification */}
       {toast && (
         <div
-          className={`fixed bottom-4 left-3 right-3 sm:left-auto sm:right-5 sm:max-w-md z-50 px-4 py-3 rounded-xl shadow-2xl text-xs font-semibold flex items-center gap-2.5 transition-all duration-300 border ${
+          className={`fixed left-3 right-3 sm:left-auto sm:right-5 sm:max-w-md z-50 px-4 py-3 rounded-xl shadow-2xl text-xs font-semibold flex items-center gap-2.5 transition-all duration-300 border ${
             toast.type === 'success'
-              ? 'bg-emerald-950/90 text-emerald-200 border-emerald-700'
+              ? 'bg-emerald-950/95 text-emerald-100 border-emerald-700'
               : toast.type === 'error'
-              ? 'bg-rose-950/90 text-rose-200 border-rose-700'
-              : 'bg-stone-900 text-stone-200 border-stone-700'
+              ? 'bg-rose-950/95 text-rose-100 border-rose-700'
+              : 'bg-stone-900 text-stone-100 border-stone-700'
           }`}
+          style={{ bottom: 'max(1rem, env(safe-area-inset-bottom))' }}
         >
           <span>{toast.message}</span>
         </div>
@@ -739,6 +751,7 @@ export default function App() {
         onOpenAccessControl={() => setIsAccessControlOpen(true)}
         onOpenGoogleSheetsSync={() => setIsGoogleSheetsSyncOpen(true)}
         onOpenCloudSync={() => setIsCloudSyncOpen(true)}
+        onOpenSettings={() => setIsSettingsOpen(true)}
         isSimulating={!!originalAdminUser}
         onExitSimulation={handleExitSimulation}
         activeModuleId={activeModuleId}
@@ -890,20 +903,20 @@ export default function App() {
       </main>
 
       {/* Footer */}
-      <footer className="mt-auto border-t border-stone-800/80 bg-stone-900/60 py-6 text-xs text-stone-400">
+      <footer className="mt-auto border-t border-stone-200 dark:border-stone-800/80 bg-white dark:bg-stone-900/60 py-6 pb-safe text-xs text-stone-600 dark:text-stone-400 transition-colors">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <BkwaLogo size="sm" variant="card" />
             <div>
-              <p className="font-bold text-stone-200">PT BATU KALI WELANG AMPUH</p>
+              <p className="font-bold text-stone-900 dark:text-stone-200">PT BATU KALI WELANG AMPUH</p>
               <p className="text-[11px] text-stone-500">
-                Alamat Quarry: Purwosari • Divisi Maintenance & Alat Berat
+                Alamat Quarry: Purwosari • Divisi Maintenance &amp; Alat Berat
               </p>
             </div>
           </div>
           <div className="text-center sm:text-right text-[11px] text-stone-500">
             <p>Sistem Maintenance Terintegrasi • 8 Modul</p>
-            <p className="text-amber-500/80 font-mono mt-0.5">
+            <p className="text-amber-600 dark:text-amber-500/80 font-mono mt-0.5">
               Akun Aktif: {currentUser.role === 'ADMIN' ? 'Developer' : (currentUser.fullName || currentUser.username)} ({currentUser.accountTier || 'Member'})
             </p>
           </div>
@@ -941,6 +954,13 @@ export default function App() {
         isOpen={isCloudSyncOpen}
         onClose={() => setIsCloudSyncOpen(false)}
         onDataRefreshed={refreshAllData}
+      />
+
+      {/* Modal Pengaturan Tampilan, Mode Device & Logo Cetak (Khusus Developer) */}
+      <SettingsModal
+        isOpen={isSettingsOpen}
+        onClose={() => setIsSettingsOpen(false)}
+        currentUser={originalAdminUser || currentUser}
       />
     </div>
   );

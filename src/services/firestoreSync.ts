@@ -1590,6 +1590,17 @@ export async function downloadAllFirestoreDataToLocal(): Promise<{
       console.warn('Gagal menarik settings/fuel_consumption_standards:', e);
     }
 
+    try {
+      const printLogoSnap = await getDoc(doc(db, 'settings', 'print_logo_config'));
+      if (printLogoSnap.exists()) {
+        const data = printLogoSnap.data();
+        safeWriteLocalStorage('bkwa_print_logo_config_v1', JSON.stringify(data));
+        window.dispatchEvent(new CustomEvent('bkwa-print-logo-updated'));
+      }
+    } catch (e) {
+      console.warn('Gagal menarik settings/print_logo_config:', e);
+    }
+
     await syncBreakdownCounterFromCloud();
 
     updateStatus({
@@ -1955,6 +1966,25 @@ export function setupRealtimeFirestoreListeners(onUpdateCallback?: (collection: 
       unsubscribes.push(fuelStdUnsub);
     } catch (e) {
       console.warn('Gagal subscribe settings/fuel_consumption_standards:', e);
+    }
+
+    try {
+      const printLogoUnsub = onSnapshot(
+        doc(db, 'settings', 'print_logo_config'),
+        (docSnap) => {
+          if (docSnap.exists()) {
+            safeWriteLocalStorage('bkwa_print_logo_config_v1', JSON.stringify(docSnap.data()));
+            window.dispatchEvent(new CustomEvent('bkwa-print-logo-updated'));
+            if (onUpdateCallback) onUpdateCallback('settings');
+          }
+        },
+        (err) => {
+          console.warn('Firestore listener notice pada [settings/print_logo_config]:', err);
+        }
+      );
+      unsubscribes.push(printLogoUnsub);
+    } catch (e) {
+      console.warn('Gagal subscribe settings/print_logo_config:', e);
     }
   };
 

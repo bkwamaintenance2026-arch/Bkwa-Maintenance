@@ -15,6 +15,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import { exportPdfBlobUrlToMergedJpg } from '../../utils/pdfToJpg';
+import { isIOSDevice } from '../../utils/displaySettings';
 
 export interface PdfPreviewModalProps {
   isOpen: boolean;
@@ -48,6 +49,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
   const [iframeKey, setIframeKey] = useState(0);
   const [isExportingJpg, setIsExportingJpg] = useState(false);
   const [jpgError, setJpgError] = useState<string | null>(null);
+  const iosDevice = isIOSDevice();
 
   if (!isOpen) return null;
 
@@ -79,6 +81,11 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
 
   const handlePrint = () => {
     if (!pdfBlobUrl) return;
+    if (iosDevice) {
+      // Safari iOS sering tidak mendukung iframe.contentWindow.print() untuk dokumen PDF blob
+      handleOpenInNewTab();
+      return;
+    }
     try {
       const iframe = document.getElementById('pdf-preview-iframe') as HTMLIFrameElement;
       if (iframe && iframe.contentWindow) {
@@ -99,10 +106,12 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-[60] bg-stone-950/85 backdrop-blur-md flex items-center justify-center p-2 sm:p-4 overflow-hidden animate-fadeIn">
+    <div className="fixed inset-0 z-[60] bg-stone-950/85 backdrop-blur-md flex items-center justify-center p-2 sm:p-4 pt-safe pb-safe overflow-hidden animate-fadeIn">
       <div
         className={`bg-stone-900 border border-stone-800 rounded-3xl w-full flex flex-col shadow-2xl overflow-hidden transition-all duration-200 ${
-          isFullscreen ? 'fixed inset-2 z-[65] max-w-none h-[calc(100vh-16px)]' : 'max-w-6xl h-[94vh]'
+          isFullscreen
+            ? 'fixed inset-2 z-[65] max-w-none h-[calc(100dvh-16px)] max-h-[100dvh]'
+            : 'max-w-6xl h-[92vh] h-[94dvh] max-h-[100dvh]'
         }`}
       >
         {/* HEADER MODAL */}
@@ -273,7 +282,37 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
               </div>
             </div>
           ) : pdfBlobUrl ? (
-            <div className="w-full h-full flex flex-col">
+            <div className="w-full h-full flex flex-col gap-2">
+              {iosDevice && (
+                <div className="px-3.5 py-2.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs font-mono text-amber-200 shrink-0">
+                  <div className="flex items-start gap-2 min-w-0">
+                    <FileText className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                    <span className="leading-snug">
+                      Di iPhone/iPad, Safari terkadang hanya menampilkan halaman pertama di dalam bingkai pratinjau. Gunakan tombol di samping untuk melihat seluruh halaman atau mencetak.
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleOpenInNewTab}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-amber-300 border border-amber-500/40 font-bold text-[11px] whitespace-nowrap"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Buka Tab Baru</span>
+                    </button>
+                    {onDownload && (
+                      <button
+                        type="button"
+                        onClick={onDownload}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-stone-950 font-bold text-[11px] whitespace-nowrap"
+                      >
+                        <FileDown className="w-3.5 h-3.5" />
+                        <span>Unduh PDF</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
               <iframe
                 id="pdf-preview-iframe"
                 key={`${pdfBlobUrl || 'empty'}-${iframeKey}`}
@@ -281,7 +320,7 @@ export const PdfPreviewModal: React.FC<PdfPreviewModalProps> = ({
                 className="w-full flex-1 rounded-2xl border border-stone-800 bg-stone-900 shadow-inner"
                 title={title}
               />
-              <div className="pt-2 px-2 flex flex-col sm:flex-row items-center justify-between text-[11px] font-mono text-stone-500 gap-1">
+              <div className="pt-1 px-2 flex flex-col sm:flex-row items-center justify-between text-[11px] font-mono text-stone-500 gap-1">
                 <span>
                   Tips: Anda dapat menggulir halaman, memperbesar zoom, atau membuka di tab baru jika browser mendukung.
                 </span>

@@ -53,6 +53,13 @@ import {
 } from '../../utils/storage';
 import { generateSuratPerintahLemburPDF } from '../../utils/modulePdfGenerators';
 import { exportGeneratedPdfToJpg, downloadGeneratedPdf } from '../../utils/pdfToJpg';
+import {
+  OFFICIAL_PRINT_LOGO_PATH,
+  PRINT_LOGO_EVENT,
+  getPrintLogoConfig,
+  preloadDefaultPrintLogoAsset,
+  PrintLogoConfig,
+} from '../../utils/printLogo';
 
 // Helper hitung durasi lembur / jam kerja otomatis
 export const calculateOvertimeDuration = (
@@ -128,7 +135,6 @@ interface LemburSignatories {
 }
 
 const LEMBUR_SIGNATORIES_STORAGE_KEY = 'bkwa_saved_lembur_signatories_v1';
-const OFFICIAL_PRINT_LOGO_PATH = '/assets/aistudio/LOGO_BKWA_4400bb36.png';
 
 type ManpowerTableSortKey =
   | 'tanggal'
@@ -239,39 +245,42 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
     }
   };
 
-  // Preload logo resmi monokrom khusus untuk media cetak & PDF
+  // Preload logo resmi cetak: utamakan unggahan Developer (Cloud), fallback logo default BKWA
   const [printLogoAsset, setPrintLogoAsset] = useState<{
     dataUrl: string | null;
     aspectRatio: number;
-  }>({ dataUrl: null, aspectRatio: 1.07 });
+  }>(() => {
+    const cfg = getPrintLogoConfig();
+    return { dataUrl: cfg.dataUrl, aspectRatio: cfg.aspectRatio || 1.07 };
+  });
 
   useEffect(() => {
-    let cancelled = false;
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
-    img.onload = () => {
-      if (cancelled) return;
-      try {
-        const w = img.naturalWidth || 1000;
-        const h = img.naturalHeight || 934;
-        const canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (ctx) {
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(0, 0, w, h);
-          ctx.drawImage(img, 0, 0, w, h);
-          const dataUrl = canvas.toDataURL('image/png');
-          setPrintLogoAsset({ dataUrl, aspectRatio: w / h });
-        }
-      } catch (err) {
-        console.warn('Gagal mengonversi logo print ke DataURL:', err);
+    let cancelDefault: (() => void) | undefined;
+
+    const applyConfig = (cfg: PrintLogoConfig) => {
+      if (cancelDefault) {
+        cancelDefault();
+        cancelDefault = undefined;
+      }
+      if (cfg.dataUrl) {
+        setPrintLogoAsset({ dataUrl: cfg.dataUrl, aspectRatio: cfg.aspectRatio || 1.07 });
+      } else {
+        cancelDefault = preloadDefaultPrintLogoAsset((asset) => {
+          setPrintLogoAsset(asset);
+        });
       }
     };
-    img.src = OFFICIAL_PRINT_LOGO_PATH;
+
+    applyConfig(getPrintLogoConfig());
+
+    const handleLogoUpdate = (evt: Event) => {
+      const customEvt = evt as CustomEvent<PrintLogoConfig>;
+      applyConfig(customEvt.detail || getPrintLogoConfig());
+    };
+    window.addEventListener(PRINT_LOGO_EVENT, handleLogoUpdate);
     return () => {
-      cancelled = true;
+      if (cancelDefault) cancelDefault();
+      window.removeEventListener(PRINT_LOGO_EVENT, handleLogoUpdate);
     };
   }, []);
 

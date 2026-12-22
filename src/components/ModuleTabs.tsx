@@ -83,7 +83,7 @@ export const ModuleTabs: React.FC<ModuleTabsProps> = ({
   };
 
   return (
-    <section className={`w-full bg-stone-900/60 border-b border-stone-800/80 ${activeModuleId === 0 ? 'hidden lg:block py-5' : 'py-2 lg:py-5'}`}>
+    <section className={`w-full bg-white/90 dark:bg-stone-900/60 border-b border-stone-200 dark:border-stone-800/80 transition-colors ${activeModuleId === 0 ? 'hidden lg:block py-5' : 'py-2 lg:py-5'}`}>
       <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8">
         {/* MOBILE & TABLET (< lg): Compact Horizontal Swipe Switcher (Only when inside a module) */}
         {activeModuleId !== 0 && (
@@ -91,9 +91,9 @@ export const ModuleTabs: React.FC<ModuleTabsProps> = ({
             <button
               type="button"
               onClick={() => onSelectModule(0)}
-              className="min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-mono font-bold bg-stone-800 text-stone-200 border border-stone-700 hover:border-amber-500/50 whitespace-nowrap shrink-0"
+              className="min-h-[40px] flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-mono font-bold bg-stone-100 dark:bg-stone-800 text-stone-800 dark:text-stone-200 border border-stone-300 dark:border-stone-700 hover:border-amber-500/50 whitespace-nowrap shrink-0"
             >
-              <Home className="w-3.5 h-3.5 text-amber-400" />
+              <Home className="w-3.5 h-3.5 text-amber-500 dark:text-amber-400" />
               <span>Home</span>
             </button>
             {modules.map((m) => {
@@ -109,12 +109,12 @@ export const ModuleTabs: React.FC<ModuleTabsProps> = ({
                   onClick={() => {
                     if (isAccessible) onSelectModule(m.id);
                   }}
-                  className={`min-h-[38px] flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition whitespace-nowrap shrink-0 border ${
+                  className={`min-h-[40px] flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition whitespace-nowrap shrink-0 border ${
                     !isAccessible
-                      ? 'opacity-45 cursor-not-allowed bg-stone-950/60 border-stone-800 text-stone-500'
+                      ? 'opacity-45 cursor-not-allowed bg-stone-100 dark:bg-stone-950/60 border-stone-200 dark:border-stone-800 text-stone-400 dark:text-stone-500'
                       : isActive
                       ? 'bg-amber-500 text-stone-950 border-amber-400 shadow-md'
-                      : 'bg-stone-900 text-stone-300 border-stone-800 hover:border-amber-500/40'
+                      : 'bg-stone-50 dark:bg-stone-900 text-stone-700 dark:text-stone-300 border-stone-200 dark:border-stone-800 hover:border-amber-500/40'
                   }`}
                 >
                   {!isAccessible ? <Lock className="w-3 h-3 text-rose-400" /> : getIcon(m.id, true)}
@@ -182,10 +182,10 @@ export const ModuleTabs: React.FC<ModuleTabsProps> = ({
                   }}
                   className={`group relative text-left p-4 rounded-2xl transition-all duration-200 border flex flex-col justify-between ${
                     !isAccessible
-                      ? 'opacity-50 cursor-not-allowed bg-stone-950/70 border-stone-850 hover:border-stone-800'
+                      ? 'opacity-50 cursor-not-allowed bg-stone-100 dark:bg-stone-950/70 border-stone-200 dark:border-stone-800'
                       : isActive
-                      ? 'bg-amber-500/10 border-amber-500 shadow-xl shadow-amber-500/10 ring-2 ring-amber-500/40 cursor-pointer'
-                      : 'bg-stone-900/90 border-stone-800 hover:border-amber-500/40 hover:bg-stone-850 cursor-pointer'
+                      ? 'bg-amber-50 dark:bg-amber-500/10 border-amber-500 shadow-lg shadow-amber-500/10 ring-2 ring-amber-500/40 cursor-pointer'
+                      : 'bg-white dark:bg-stone-900/90 border-stone-200 dark:border-stone-800 hover:border-amber-500/50 cursor-pointer'
                   }`}
                 >
                   <div>
@@ -193,10 +193,10 @@ export const ModuleTabs: React.FC<ModuleTabsProps> = ({
                       <div
                         className={`w-10 h-10 rounded-xl flex items-center justify-center transition-colors ${
                           !isAccessible
-                            ? 'bg-stone-900 text-stone-600'
+                            ? 'bg-stone-200 dark:bg-stone-900 text-stone-400 dark:text-stone-600'
                             : isActive
                             ? 'bg-amber-500 text-stone-950 font-black shadow-lg shadow-amber-500/30'
-                            : 'bg-stone-800 text-amber-400 group-hover:bg-stone-700'
+                            : 'bg-stone-100 dark:bg-stone-800 text-amber-600 dark:text-amber-400 group-hover:bg-stone-200 dark:group-hover:bg-stone-700'
                         }`}
                       >
                         {getIcon(m.id)}
@@ -204,10 +204,10 @@ export const ModuleTabs: React.FC<ModuleTabsProps> = ({
                       <span
                         className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded uppercase tracking-wider flex items-center gap-1 ${
                           !isAccessible
-                            ? 'bg-stone-900 text-rose-400/80 border border-stone-800'
+                            ? 'bg-stone-100 dark:bg-stone-900 text-rose-500 dark:text-rose-400/80 border border-stone-200 dark:border-stone-800'
                             : isActive
-                            ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
-                            : 'bg-stone-800 text-stone-400 border border-stone-700'
+                            ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300 border border-amber-500/40'
+                            : 'bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-400 border border-stone-200 dark:border-stone-700'
                         }`}
                       >
                         {!isAccessible && <Lock className="w-2.5 h-2.5 text-rose-400" />}
@@ -217,17 +217,17 @@ export const ModuleTabs: React.FC<ModuleTabsProps> = ({
 
                     <h3
                       className={`font-black text-sm font-mono tracking-wide leading-tight ${
-                        !isAccessible ? 'text-stone-500' : isActive ? 'text-amber-300' : 'text-stone-100 group-hover:text-amber-200'
+                        !isAccessible ? 'text-stone-400 dark:text-stone-500' : isActive ? 'text-amber-700 dark:text-amber-300' : 'text-stone-900 dark:text-stone-100 group-hover:text-amber-600 dark:group-hover:text-amber-200'
                       }`}
                     >
                       {meta.label}
                     </h3>
-                    <p className="text-[11px] text-stone-400 mt-1 line-clamp-1">
+                    <p className="text-[11px] text-stone-500 dark:text-stone-400 mt-1 line-clamp-1">
                       {!isAccessible ? 'Akses dibatasi untuk akun Anda' : meta.sub}
                     </p>
                   </div>
 
-                  <div className="mt-3 pt-2.5 border-t border-stone-800/80 flex items-center justify-between text-xs">
+                  <div className="mt-3 pt-2.5 border-t border-stone-200 dark:border-stone-800/80 flex items-center justify-between text-xs">
                     <div className="flex items-center gap-1.5">
                       {!isAccessible ? (
                         <span className="text-[10px] font-bold text-rose-400/70 flex items-center gap-1">

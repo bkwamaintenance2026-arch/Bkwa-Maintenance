@@ -1,5 +1,6 @@
 import * as pdfjsLib from 'pdfjs-dist';
 import pdfWorkerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import { isIOSDevice } from './displaySettings';
 
 let workerConfigured = false;
 
@@ -69,9 +70,10 @@ export async function exportPdfBlobUrlToMergedJpg(
       if (pageNum < numPages) rawTotalHeight += pageGap;
     }
 
-    // Batas aman kanvas lintas desktop & mobile browser
-    const MAX_CANVAS_HEIGHT = 14000;
-    const MAX_CANVAS_PIXELS = 22_000_000;
+    // Batas aman kanvas lintas desktop & iOS Safari (Safari mobile memiliki limit memori kanvas lebih ketat)
+    const ios = isIOSDevice();
+    const MAX_CANVAS_HEIGHT = ios ? 11500 : 14000;
+    const MAX_CANVAS_PIXELS = ios ? 15_000_000 : 22_000_000;
 
     const rawPixels = rawMaxWidth * rawTotalHeight;
     const heightRatio = rawTotalHeight > MAX_CANVAS_HEIGHT ? MAX_CANVAS_HEIGHT / rawTotalHeight : 1;

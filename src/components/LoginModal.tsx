@@ -108,7 +108,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLoginSuccess }) => {
   };
 
   return (
-    <div className="min-h-screen w-full flex items-center justify-center p-3 sm:p-4 relative overflow-hidden">
+    <div className="min-h-screen min-h-dvh w-full flex items-center justify-center p-3 sm:p-4 pt-safe pb-safe relative overflow-hidden">
       {/* Background Crusher Quarry Batu Pecah PT BKWA */}
       <div 
         className="absolute inset-0 bg-cover bg-center bg-no-repeat transform scale-105 filter blur-[2px] transition-transform duration-1000"
@@ -116,24 +116,24 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLoginSuccess }) => {
           backgroundImage: `url(${crusherBg})`,
         }}
       />
-      {/* Dark & Earth Tone Ambient Overlay to Ensure Premium Contrast */}
+      {/* Ambient Overlay to Ensure High Contrast */}
       <div className="absolute inset-0 bg-gradient-to-t from-stone-950 via-stone-950/85 to-stone-900/80" />
       <div className="absolute inset-0 bg-stone-950/40 backdrop-blur-[1px]" />
 
       {/* Main Login Card */}
-      <div className="relative z-10 w-full max-w-lg bg-stone-900/95 border border-stone-700/90 rounded-3xl shadow-2xl shadow-stone-950/95 overflow-hidden backdrop-blur-xl my-4">
+      <div className="relative z-10 w-full max-w-lg bg-white/95 dark:bg-stone-900/95 border border-stone-200 dark:border-stone-700/90 rounded-3xl shadow-2xl shadow-stone-950/95 overflow-hidden backdrop-blur-xl my-4">
         {/* Dominant Company Logo Section */}
-        <div className="pt-8 pb-6 px-6 flex flex-col items-center text-center border-b border-stone-800/80 bg-stone-900/80">
+        <div className="pt-8 pb-6 px-6 flex flex-col items-center text-center border-b border-stone-200 dark:border-stone-800/80 bg-stone-50/90 dark:bg-stone-900/80">
           <div className="relative mb-3 group">
             <div className="absolute -inset-2 bg-gradient-to-r from-amber-600/30 via-amber-500/20 to-amber-700/30 rounded-3xl blur-md opacity-80" />
             <BkwaLogo size="dominant" variant="card" className="relative shadow-2xl" />
           </div>
 
           <div>
-            <h1 className="text-xl sm:text-2xl font-black text-stone-100 font-mono tracking-wide mt-1">
+            <h1 className="text-xl sm:text-2xl font-black text-stone-900 dark:text-stone-100 font-mono tracking-wide mt-1">
               PT BATU KALI WELANG AMPUH
             </h1>
-            <p className="text-xs text-stone-400 mt-1 max-w-sm mx-auto font-medium">
+            <p className="text-xs text-stone-600 dark:text-stone-400 mt-1 max-w-sm mx-auto font-medium">
               Maintenance Fleet, Manpower, Inventory & P2H Alat Berat Quarry Purwosari
             </p>
           </div>
@@ -143,20 +143,20 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLoginSuccess }) => {
         <div className="p-6 sm:p-8">
           {/* Error Notification */}
           {error && (
-            <div className="mb-5 flex items-center gap-2.5 p-3.5 bg-red-950/70 border border-red-800 rounded-xl text-xs text-red-200">
-              <AlertCircle className="w-4 h-4 text-red-400 shrink-0" />
+            <div className="mb-5 flex items-center gap-2.5 p-3.5 bg-red-50 dark:bg-red-950/70 border border-red-300 dark:border-red-800 rounded-xl text-xs text-red-700 dark:text-red-200">
+              <AlertCircle className="w-4 h-4 text-red-500 dark:text-red-400 shrink-0" />
               <span>{error}</span>
             </div>
           )}
 
           <form onSubmit={handleLogin} className="space-y-4">
             <div>
-              <label className="block text-xs font-semibold text-stone-300 mb-1.5 flex items-center justify-between">
+              <label className="block text-xs font-semibold text-stone-700 dark:text-stone-300 mb-1.5 flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5">
-                  <Mail className="w-3.5 h-3.5 text-amber-400" />
+                  <Mail className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
                   <span>Username / No. HP</span>
                 </span>
-                <span className="text-[10px] text-stone-400 font-normal">Gunakan No. WhatsApp atau Username</span>
+                <span className="text-[10px] text-stone-500 dark:text-stone-400 font-normal">Gunakan No. WhatsApp atau Username</span>
               </label>
               <input
                 id="input-login-email"
@@ -166,17 +166,17 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLoginSuccess }) => {
                 value={emailOrUsername}
                 onChange={(e) => setEmailOrUsername(e.target.value)}
                 placeholder="misal: 08123456789 atau username"
-                className="w-full bg-stone-800/90 border border-stone-700 rounded-xl px-3.5 py-2.5 text-sm text-stone-100 placeholder-stone-500 focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono"
+                className="w-full bg-stone-100 dark:bg-stone-800/90 border border-stone-300 dark:border-stone-700 rounded-xl px-3.5 py-2.5 text-sm text-stone-900 dark:text-stone-100 placeholder-stone-400 dark:placeholder-stone-500 focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-stone-300 mb-1.5 flex items-center justify-between">
+              <label className="block text-xs font-semibold text-stone-700 dark:text-stone-300 mb-1.5 flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5">
-                  <KeyRound className="w-3.5 h-3.5 text-amber-400" />
+                  <KeyRound className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
                   <span>Kata Sandi</span>
                 </span>
-                <span className="text-[10px] text-stone-400 font-normal">Dibuatkan oleh Admin</span>
+                <span className="text-[10px] text-stone-500 dark:text-stone-400 font-normal">Dibuatkan oleh Admin</span>
               </label>
               <input
                 id="input-login-password"
@@ -186,7 +186,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLoginSuccess }) => {
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Masukkan kata sandi dari Admin"
-                className="w-full bg-stone-800/90 border border-stone-700 rounded-xl px-3.5 py-2.5 text-sm text-stone-100 placeholder-stone-500 focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono"
+                className="w-full bg-stone-100 dark:bg-stone-800/90 border border-stone-300 dark:border-stone-700 rounded-xl px-3.5 py-2.5 text-sm text-stone-900 dark:text-stone-100 placeholder-stone-400 dark:placeholder-stone-500 focus:outline-none focus:ring-2 focus:ring-amber-500 font-mono"
               />
             </div>
 
@@ -202,10 +202,10 @@ export const LoginModal: React.FC<LoginModalProps> = ({ onLoginSuccess }) => {
         </div>
 
         {/* Clean Footer Bar */}
-        <div className="px-6 py-3.5 bg-stone-950/85 border-t border-stone-800/80 text-center text-[10px] text-stone-400 flex items-center justify-center gap-2 font-mono">
+        <div className="px-6 py-3.5 bg-stone-100 dark:bg-stone-950/85 border-t border-stone-200 dark:border-stone-800/80 text-center text-[10px] text-stone-600 dark:text-stone-400 flex items-center justify-center gap-2 font-mono">
           <span>PT Batu Kali Welang Ampuh</span>
           <span>•</span>
-          <span className="text-amber-500 font-semibold">Crusher & Quarry Fleet System</span>
+          <span className="text-amber-600 dark:text-amber-500 font-semibold">Crusher & Quarry Fleet System</span>
         </div>
       </div>
     </div>

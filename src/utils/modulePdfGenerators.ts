@@ -236,12 +236,17 @@ export function generateSuratPerintahLemburPDF({
   const effectivePeriod = periodLabel || selectedDate;
   const effectiveHours = totalHoursDecimal ?? totalLemburHoursDecimal;
 
-  // Kop Surat Resmi Monokrom (serasi dengan logo hitam-putih BKWA-ET)
+  // Kop Surat Resmi Monokrom (serasi dengan logo hitam-putih BKWA-ET atau logo unggahan Developer)
   if (logoDataUrl) {
     try {
       const logoH = 16.5;
       const logoW = Math.min(26, Math.max(12, logoH * (logoAspectRatio || 1.07)));
-      doc.addImage(logoDataUrl, 'PNG', 14, 7.5, logoW, logoH, undefined, 'FAST');
+      const imgFormat = logoDataUrl.startsWith('data:image/jpeg') || logoDataUrl.startsWith('data:image/jpg')
+        ? 'JPEG'
+        : logoDataUrl.startsWith('data:image/webp')
+        ? 'WEBP'
+        : 'PNG';
+      doc.addImage(logoDataUrl, imgFormat, 14, 7.5, logoW, logoH, undefined, 'FAST');
     } catch (err) {
       console.warn('Gagal menyisipkan logo resmi pada PDF lembur:', err);
     }
