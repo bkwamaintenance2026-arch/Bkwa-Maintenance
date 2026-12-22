@@ -1577,9 +1577,11 @@ export const CatatanHarianManpowerSubView: React.FC<CatatanHarianManpowerSubView
                 <option value="ALL">
                   Semua Nama ({availableFilterNamaOptions.length})
                 </option>
-                {availableFilterNamaOptions.map((nama) => (
-                  <option key={nama} value={nama}>
-                    {nama}
+                {availableFilterNamaOptions.map((opt) => (
+                  <option key={`${opt.nama}__${opt.jabatan}`} value={opt.nama}>
+                    {filterJabatanTable === 'ALL' && opt.jabatan
+                      ? `${opt.nama} (${opt.jabatan})`
+                      : opt.nama}
                   </option>
                 ))}
               </select>
