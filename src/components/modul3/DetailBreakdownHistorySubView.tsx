@@ -2411,9 +2411,9 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                 <tr>
                   <th className="px-3.5 py-3.5 whitespace-nowrap">Reff No. MO</th>
                   <th className="px-3.5 py-3.5 whitespace-nowrap">Unit &amp; Alat</th>
-                  <th className="px-3.5 py-3.5 whitespace-nowrap">Tanggal &amp; Lokasi</th>
+                  <th className="px-3.5 py-3.5 whitespace-nowrap">Tgl Awal &amp; Selesai (Ready)</th>
                   <th className="px-3.5 py-3.5 whitespace-nowrap">Komponen &amp; Problem</th>
-                  <th className="px-3.5 py-3.5 whitespace-nowrap">Status Unit</th>
+                  <th className="px-3.5 py-3.5 whitespace-nowrap">Action Pekerjaan Terakhir</th>
                   <th className="px-3.5 py-3.5 whitespace-nowrap">Part yang Pernah Diganti</th>
                   <th className="px-3.5 py-3.5 whitespace-nowrap">PIC Teknisi</th>
                   <th className="px-3.5 py-3.5 text-center whitespace-nowrap">Aksi</th>
@@ -2422,10 +2422,47 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
               <tbody className="divide-y divide-stone-800/60 font-mono text-[11px]">
                 {displayedBreakdowns.map((b) => {
                   const parts = extractAllPartsFromRecord(b);
-                  const isReady = (b.statusUnit || 'BREAKDOWN').toUpperCase().trim() === 'READY';
-                  const isLimit = (b.statusUnit || '').toUpperCase().trim() === 'LIMIT OPERASI';
-                  const isPlanningRow = (b.statusUnit || '').toUpperCase().trim() === 'PLANNING';
                   const moNumber = b.noMaintenanceOrder || b.noNotifikasi || '-';
+                  const updates = b.riwayatUpdate && b.riwayatUpdate.length > 0 ? b.riwayatUpdate : [];
+                  const latestUp = updates.length > 0 ? updates[updates.length - 1] : null;
+
+                  // Tanggal awal laporan
+                  const initialReportDate = b.tanggal || '-';
+
+                  // Cari tanggal selesai unit berstatus READY (dari riwayatUpdate terakhir berstatus READY atau field record)
+                  let readyDate = '';
+                  for (let i = updates.length - 1; i >= 0; i--) {
+                    const u = updates[i];
+                    if ((u.statusUnit || '').toUpperCase().trim() === 'READY') {
+                      const finishDateCandidate =
+                        u.finishJob && /^\d{4}-\d{2}-\d{2}/.test(u.finishJob.trim())
+                          ? u.finishJob.trim().slice(0, 10)
+                          : '';
+                      readyDate = u.endDate || finishDateCandidate || u.tanggal || u.startJob || '';
+                      break;
+                    }
+                  }
+                  if (!readyDate && (b.statusUnit || '').toUpperCase().trim() === 'READY') {
+                    readyDate =
+                      b.endDate ||
+                      (b.completedAt ? b.completedAt.split('T')[0] : '') ||
+                      latestUp?.endDate ||
+                      latestUp?.tanggal ||
+                      latestUp?.startJob ||
+                      b.tanggal ||
+                      '';
+                  }
+
+                  // Problem awal berdasarkan laporan awal
+                  const initialProblemText = b.detailProblem || b.detailKerusakan || '-';
+
+                  // Action pekerjaan terakhir berdasarkan update terbaru
+                  const lastActionText =
+                    latestUp?.detailPekerjaan ||
+                    latestUp?.detailKerusakan ||
+                    b.detailKerusakan ||
+                    '';
+                  const lastActionDate = latestUp?.tanggal || latestUp?.startJob || '';
 
                   return (
                     <tr
@@ -2464,25 +2501,22 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                         <div className="text-[9px] text-stone-500 font-sans">{b.jenis || '-'}</div>
                       </td>
 
-                      {/* 3. Tanggal & Lokasi (Sinkron Update Terakhir) */}
+                      {/* 3. Tanggal Awal Laporan & Tanggal Selesai Unit Status Ready */}
                       <td className="px-3.5 py-3 whitespace-nowrap">
-                        {(() => {
-                          const latestUp = (b.riwayatUpdate && b.riwayatUpdate.length > 0)
-                            ? b.riwayatUpdate[b.riwayatUpdate.length - 1]
-                            : null;
-                          const displayDate = latestUp?.tanggal || b.tanggal || '-';
-                          return (
-                            <>
-                              <div className="text-stone-200 font-semibold">{displayDate}</div>
-                              <div className="text-[10px] text-stone-400 truncate max-w-[120px]" title={b.lokasi}>
-                                {b.lokasi || '-'}
-                              </div>
-                            </>
-                          );
-                        })()}
+                        <div className="text-[10px] text-stone-400">
+                          Awal: <span className="text-stone-100 font-semibold">{initialReportDate}</span>
+                        </div>
+                        <div className="text-[10px] text-stone-400 mt-1">
+                          Selesai:{' '}
+                          {readyDate ? (
+                            <span className="text-emerald-400 font-semibold">{readyDate}</span>
+                          ) : (
+                            <span className="text-stone-500 italic font-sans">Belum Ready</span>
+                          )}
+                        </div>
                       </td>
 
-                      {/* 4. Komponen & Problem Awal */}
+                      {/* 4. Komponen & Problem (Berdasarkan Laporan Awal) */}
                       <td className="px-3.5 py-3 max-w-[220px]">
                         <div className="flex items-center gap-1.5 flex-wrap mb-1">
                           <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-950/80 text-rose-300 border border-rose-800/50">
@@ -2510,30 +2544,29 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                             );
                           })()}
                         </div>
-                        <div className="text-stone-300 font-sans line-clamp-2 text-[11px]" title={b.detailProblem}>
-                          {b.detailProblem || '-'}
+                        <div className="text-stone-300 font-sans line-clamp-2 text-[11px]" title={initialProblemText}>
+                          {initialProblemText}
                         </div>
                       </td>
 
-                      {/* 5. Status Unit */}
-                      <td className="px-3.5 py-3 whitespace-nowrap">
-                        <span
-                          className={`px-2.5 py-1 rounded text-[10px] font-bold inline-flex items-center gap-1 ${
-                            isReady
-                              ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/40'
-                              : isPlanningRow
-                              ? 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
-                              : isLimit
-                              ? 'bg-amber-500/20 text-amber-400 border border-amber-500/40'
-                              : 'bg-rose-500/20 text-rose-400 border border-rose-500/40'
-                          }`}
-                        >
-                          {isReady ? <CheckCircle2 className="w-3 h-3" /> : <AlertTriangle className="w-3 h-3" />}
-                          <span>{b.statusUnit || 'BREAKDOWN'}</span>
-                        </span>
-                        <span className="text-[10px] text-stone-400 block mt-1">
-                          {b.progress || 'On Progress'}
-                        </span>
+                      {/* 5. Action Pekerjaan Terakhir */}
+                      <td className="px-3.5 py-3 max-w-[230px]">
+                        {lastActionText ? (
+                          <>
+                            <div className="text-stone-200 font-sans line-clamp-2 text-[11px]" title={lastActionText}>
+                              {lastActionText}
+                            </div>
+                            {lastActionDate && (
+                              <div className="text-[9.5px] text-stone-500 mt-1">
+                                Update: {lastActionDate}
+                              </div>
+                            )}
+                          </>
+                        ) : (
+                          <span className="text-stone-500 italic text-[10px] font-sans">
+                            Belum ada update tindakan
+                          </span>
+                        )}
                       </td>
 
                       {/* 6. Part yang Pernah Diganti */}
@@ -2571,9 +2604,6 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                       {/* 7. PIC Mekanik (Sinkron Hasil Update Harian - Tanpa Pelapor) */}
                       <td className="px-3.5 py-3 whitespace-nowrap font-sans">
                         {(() => {
-                          const latestUp = (b.riwayatUpdate && b.riwayatUpdate.length > 0)
-                            ? b.riwayatUpdate[b.riwayatUpdate.length - 1]
-                            : null;
                           const pics = [latestUp?.pic1 || b.pic1, latestUp?.pic2 || b.pic2, latestUp?.pic3 || b.pic3].filter(Boolean).join(', ') || '-';
                           return (
                             <>

@@ -925,17 +925,51 @@ export const generateDetailHistoryPDF = (
       const moNum = b.noMaintenanceOrder || b.noNotifikasi || '-';
       const notifInfo = b.noNotifikasi && b.noNotifikasi !== moNum ? `\nNotif: ${b.noNotifikasi}` : '';
       const unitInfo = `${b.noUnit || '-'}\n${b.namaAlat || b.noLama || '-'}${b.jenis ? ` (${b.jenis})` : ''}`;
-      const dateLoc = `${b.tanggal || b.startJob || '-'}\n${b.lokasi || '-'}`;
 
       const updates = b.riwayatUpdate && b.riwayatUpdate.length > 0 ? b.riwayatUpdate : [];
       const latestUpdate = updates.length > 0 ? updates[updates.length - 1] : null;
 
-      const problemText = latestUpdate?.detailPekerjaan || latestUpdate?.detailKerusakan || b.detailProblem || b.detailKerusakan || '-';
-      const compProblem = `[${b.component || '-'}]\n${problemText}`;
+      // Tanggal awal laporan & tanggal selesai status READY
+      const initialReportDate = b.tanggal || '-';
+      let readyDate = '';
+      for (let i = updates.length - 1; i >= 0; i--) {
+        const u = updates[i];
+        if ((u.statusUnit || '').toUpperCase().trim() === 'READY') {
+          const finishDateCandidate =
+            u.finishJob && /^\d{4}-\d{2}-\d{2}/.test(u.finishJob.trim())
+              ? u.finishJob.trim().slice(0, 10)
+              : '';
+          readyDate = u.endDate || finishDateCandidate || u.tanggal || u.startJob || '';
+          break;
+        }
+      }
+      if (!readyDate && (b.statusUnit || '').toUpperCase().trim() === 'READY') {
+        readyDate =
+          b.endDate ||
+          (b.completedAt ? b.completedAt.split('T')[0] : '') ||
+          latestUpdate?.endDate ||
+          latestUpdate?.tanggal ||
+          latestUpdate?.startJob ||
+          b.tanggal ||
+          '';
+      }
+      const dateRangeCell = `Awal: ${initialReportDate}\nSelesai: ${readyDate || 'Belum Ready'}`;
 
-      const statusText = (latestUpdate?.statusUnit || b.statusUnit || 'BREAKDOWN').toUpperCase().trim();
-      const progressText = latestUpdate?.progress || b.progress || '';
-      const statusCell = progressText ? `${statusText}\n(${progressText})` : statusText;
+      // Komponen & Problem berdasarkan laporan awal
+      const initialProblemText = b.detailProblem || b.detailKerusakan || '-';
+      const compProblem = `[${b.component || '-'}]\n${initialProblemText}`;
+
+      // Action pekerjaan terakhir berdasarkan update terbaru
+      const lastActionText =
+        latestUpdate?.detailPekerjaan ||
+        latestUpdate?.detailKerusakan ||
+        b.detailKerusakan ||
+        '-';
+      const lastActionDate = latestUpdate?.tanggal || latestUpdate?.startJob || '';
+      const lastActionCell =
+        lastActionText !== '-' && lastActionDate
+          ? `${lastActionText}\n(Update: ${lastActionDate})`
+          : lastActionText;
 
       const allParts: BreakdownPartJasaItem[] = [];
       const seenKey = new Set<string>();
@@ -968,9 +1002,9 @@ export const generateDetailHistoryPDF = (
         (idx + 1).toString(),
         `${moNum}${notifInfo}`,
         unitInfo,
-        dateLoc,
+        dateRangeCell,
         compProblem,
-        statusCell,
+        lastActionCell,
         partsText,
         pics,
       ];
@@ -982,9 +1016,9 @@ export const generateDetailHistoryPDF = (
         'No',
         'Reff No. MO',
         'Unit & Alat',
-        'Tanggal & Lokasi',
-        'Komponen & Problem / Tindakan',
-        'Status Unit',
+        'Tgl Awal & Selesai Ready',
+        'Komponen & Problem (Awal)',
+        'Action Pekerjaan Terakhir',
         'Part yang Pernah Diganti',
         'PIC Teknisi',
       ]],
@@ -1013,27 +1047,13 @@ export const generateDetailHistoryPDF = (
       },
       columnStyles: {
         0: { cellWidth: 8, halign: 'center' },
-        1: { cellWidth: 26, fontStyle: 'bold', textColor: [180, 83, 9] },
-        2: { cellWidth: 34, fontStyle: 'bold' },
+        1: { cellWidth: 25, fontStyle: 'bold', textColor: [180, 83, 9] },
+        2: { cellWidth: 31, fontStyle: 'bold' },
         3: { cellWidth: 28 },
-        4: { cellWidth: 56 },
-        5: { cellWidth: 24, halign: 'center', fontStyle: 'bold' },
-        6: { cellWidth: 58 },
-        7: { cellWidth: 35 },
-      },
-      didParseCell: (data) => {
-        if (data.section === 'body' && data.column.index === 5) {
-          const val = String(data.cell.raw || '').toUpperCase();
-          if (val.includes('READY')) {
-            data.cell.styles.textColor = [22, 101, 52];
-          } else if (val.includes('LIMIT')) {
-            data.cell.styles.textColor = [180, 83, 9];
-          } else if (val.includes('PLANNING')) {
-            data.cell.styles.textColor = [67, 56, 202];
-          } else {
-            data.cell.styles.textColor = [190, 18, 60];
-          }
-        }
+        4: { cellWidth: 44 },
+        5: { cellWidth: 46 },
+        6: { cellWidth: 54 },
+        7: { cellWidth: 33 },
       },
       didDrawPage: (data) => {
         if (data.pageNumber > 1) {
