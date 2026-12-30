@@ -2404,15 +2404,15 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
             <table className="w-full text-left text-xs text-stone-300">
               <thead className="bg-stone-950 text-[10px] font-mono uppercase text-stone-400 border-b border-stone-800">
                 <tr>
-                  <th className="px-3.5 py-3.5 whitespace-nowrap">Reff No. MO</th>
-                  <th className="px-3.5 py-3.5 whitespace-nowrap">Unit &amp; Alat</th>
-                  <th className="px-3.5 py-3.5 whitespace-nowrap">Tgl Awal &amp; Selesai (Ready)</th>
-                  <th className="px-3.5 py-3.5 whitespace-nowrap text-right">Total Downtime (Jam)</th>
-                  <th className="px-3.5 py-3.5 whitespace-nowrap">Komponen &amp; Problem</th>
-                  <th className="px-3.5 py-3.5 whitespace-nowrap">Action Pekerjaan Terakhir</th>
-                  <th className="px-3.5 py-3.5 whitespace-nowrap">Part yang Pernah Diganti</th>
-                  <th className="px-3.5 py-3.5 whitespace-nowrap">PIC Teknisi</th>
-                  <th className="px-3.5 py-3.5 text-center whitespace-nowrap">Aksi</th>
+                  <th className="px-2 py-2.5 whitespace-nowrap">No. MO</th>
+                  <th className="px-2 py-2.5 whitespace-nowrap">Unit</th>
+                  <th className="px-2 py-2.5 whitespace-nowrap">Start &amp; End</th>
+                  <th className="px-2 py-2.5 whitespace-nowrap text-right">Downtime (Jam)</th>
+                  <th className="px-2.5 py-2.5 min-w-[260px] w-[24%]">Komponen &amp; Problem</th>
+                  <th className="px-2.5 py-2.5 min-w-[270px] w-[25%]">Action Pekerjaan Terakhir</th>
+                  <th className="px-2 py-2.5 min-w-[165px] whitespace-nowrap">Part Replacement</th>
+                  <th className="px-2 py-2.5 whitespace-nowrap">PIC</th>
+                  <th className="px-2 py-2.5 text-center whitespace-nowrap">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-800/60 font-mono text-[11px]">
@@ -2450,51 +2450,51 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                   return (
                     <tr
                       key={b.id}
-                      className="hover:bg-stone-800/40 transition group cursor-pointer"
+                      className="hover:bg-stone-800/40 transition group cursor-pointer align-top"
                       onClick={() => setActiveModalRecord(b)}
                     >
-                      {/* 1. Reff No. Maintenance Order */}
-                      <td className="px-3.5 py-3 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                      {/* 1. No. MO */}
+                      <td className="px-2 py-2.5 whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                         <button
                           type="button"
                           onClick={() => {
                             setSelectedBreakdownForPartReq(b);
                             setShowPartReqModal(true);
                           }}
-                          className="flex items-center gap-1.5 text-left group/mo cursor-pointer"
+                          className="flex items-center gap-1 text-left group/mo cursor-pointer"
                           title="Klik untuk melihat daftar part yang dibutuhkan unit & export PDF ke Malang"
                         >
-                          <span className="w-2 h-2 rounded-full bg-amber-400 group-hover/mo:scale-125 transition" />
-                          <span className="font-black text-amber-400 underline decoration-amber-500/50 group-hover/mo:decoration-amber-300 group-hover/mo:text-amber-300 flex items-center gap-1">
+                          <span className="w-1.5 h-1.5 rounded-full bg-amber-400 group-hover/mo:scale-125 transition shrink-0" />
+                          <span className="font-black text-amber-400 underline decoration-amber-500/50 group-hover/mo:decoration-amber-300 group-hover/mo:text-amber-300 flex items-center gap-0.5 text-[10.5px]">
                             {moNumber}
-                            <ExternalLink className="w-3 h-3 text-amber-400/80" />
+                            <ExternalLink className="w-2.5 h-2.5 text-amber-400/80" />
                           </span>
                         </button>
-                        <span className="text-[9px] text-stone-500 block pl-3.5">
-                          Notif: {b.noNotifikasi}
+                        <span className="text-[9px] text-stone-500 block pl-2.5">
+                          {b.noNotifikasi}
                         </span>
                       </td>
 
-                      {/* 2. Unit & Alat */}
-                      <td className="px-3.5 py-3 whitespace-nowrap">
-                        <div className="font-bold text-stone-100">{b.noUnit}</div>
-                        <div className="text-[10px] text-stone-400">
+                      {/* 2. Unit */}
+                      <td className="px-2 py-2.5 whitespace-nowrap">
+                        <div className="font-bold text-stone-100 text-[11px]">{b.noUnit}</div>
+                        <div className="text-[9.5px] text-stone-400 truncate max-w-[110px]" title={b.namaAlat || b.noLama || '-'}>
                           {b.namaAlat || b.noLama || '-'}
                         </div>
-                        <div className="text-[9px] text-stone-500 font-sans">{b.jenis || '-'}</div>
+                        <div className="text-[8.5px] text-stone-500 font-sans truncate max-w-[110px]">{b.jenis || '-'}</div>
                       </td>
 
-                      {/* 3. Tanggal Awal Laporan & Tanggal Selesai Unit Status Ready */}
-                      <td className="px-3.5 py-3 whitespace-nowrap">
-                        <div className="text-[10px] text-stone-400">
-                          Awal:{' '}
+                      {/* 3. Start & End */}
+                      <td className="px-2 py-2.5 whitespace-nowrap">
+                        <div className="text-[9.5px] text-stone-400">
+                          S:{' '}
                           <span className="text-stone-100 font-semibold">{initialReportDate}</span>
                           {initialReportTime && (
                             <span className="text-stone-500 ml-1">{initialReportTime}</span>
                           )}
                         </div>
-                        <div className="text-[10px] text-stone-400 mt-1">
-                          Selesai:{' '}
+                        <div className="text-[9.5px] text-stone-400 mt-0.5">
+                          E:{' '}
                           {readyDate ? (
                             <>
                               <span className="text-emerald-400 font-semibold">{readyDate}</span>
@@ -2510,13 +2510,13 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                         </div>
                       </td>
 
-                      {/* 4. Total Downtime (Jam Kerja 07.00–12.00 & 13.00–16.00) */}
+                      {/* 4. Downtime (Jam) */}
                       <td
-                        className="px-3.5 py-3 whitespace-nowrap text-right"
+                        className="px-2 py-2.5 whitespace-nowrap text-right"
                         title={downtimeInfo.tooltip}
                       >
                         <div
-                          className={`text-xs font-black tabular-nums ${
+                          className={`text-[11px] font-black tabular-nums ${
                             downtimeInfo.isPlanning
                               ? 'text-sky-400'
                               : downtimeInfo.isRunning
@@ -2527,21 +2527,21 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                           {downtimeInfo.formatted}
                         </div>
                         {downtimeInfo.isRunning && (
-                          <div className="text-[9px] text-amber-400/75 font-sans mt-0.5">
+                          <div className="text-[8.5px] text-amber-400/75 font-sans mt-0.5">
                             Berjalan
                           </div>
                         )}
                         {downtimeInfo.includedWeekendDates.length > 0 && (
-                          <div className="text-[9px] text-stone-400 font-sans mt-0.5">
+                          <div className="text-[8.5px] text-stone-400 font-sans mt-0.5">
                             +{downtimeInfo.includedWeekendDates.length} hr Sab/Min
                           </div>
                         )}
                       </td>
 
-                      {/* 5. Komponen & Problem (Berdasarkan Laporan Awal) */}
-                      <td className="px-3.5 py-3 max-w-[220px]">
-                        <div className="flex items-center gap-1.5 flex-wrap mb-1">
-                          <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-950/80 text-rose-300 border border-rose-800/50">
+                      {/* 5. Komponen & Problem (Berdasarkan Laporan Awal) — Ruang Lebih Lebar */}
+                      <td className="px-2.5 py-2.5 min-w-[260px] w-[24%]">
+                        <div className="flex items-center gap-1 flex-wrap mb-1">
+                          <span className="inline-block px-1.5 py-0.5 rounded text-[9.5px] font-semibold bg-rose-950/80 text-rose-300 border border-rose-800/50">
                             {b.component || 'Other'}
                           </span>
                           {(() => {
@@ -2558,7 +2558,7 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                                 : 'bg-amber-500/20 text-amber-300 border border-amber-500/30';
                             return (
                               <span
-                                className={`px-1.5 py-0.5 rounded text-[10px] font-bold font-mono inline-block ${badgeStyle}`}
+                                className={`px-1 py-0.5 rounded text-[9.5px] font-bold font-mono inline-block ${badgeStyle}`}
                                 title={`Breakdown Type: ${fullLabel} (${shortCode})`}
                               >
                                 {shortCode}
@@ -2566,20 +2566,20 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                             );
                           })()}
                         </div>
-                        <div className="text-stone-300 font-sans line-clamp-2 text-[11px]" title={initialProblemText}>
+                        <div className="text-stone-200 font-sans whitespace-normal break-words leading-relaxed text-[11px] line-clamp-4" title={initialProblemText}>
                           {initialProblemText}
                         </div>
                       </td>
 
-                      {/* 6. Action Pekerjaan Terakhir */}
-                      <td className="px-3.5 py-3 max-w-[230px]">
+                      {/* 6. Action Pekerjaan Terakhir — Ruang Lebih Lebar */}
+                      <td className="px-2.5 py-2.5 min-w-[270px] w-[25%]">
                         {lastActionText ? (
                           <>
-                            <div className="text-stone-200 font-sans line-clamp-2 text-[11px]" title={lastActionText}>
+                            <div className="text-stone-100 font-sans whitespace-normal break-words leading-relaxed text-[11px] line-clamp-4" title={lastActionText}>
                               {lastActionText}
                             </div>
                             {lastActionDate && (
-                              <div className="text-[9.5px] text-stone-500 mt-1">
+                              <div className="text-[9px] text-stone-500 mt-1">
                                 Update: {lastActionDate}
                                 {lastActionTime ? ` • ${lastActionTime}` : ''}
                               </div>
@@ -2592,22 +2592,22 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                         )}
                       </td>
 
-                      {/* 6. Part yang Pernah Diganti */}
-                      <td className="px-3.5 py-3 min-w-[240px]">
+                      {/* 7. Part Replacement */}
+                      <td className="px-2 py-2.5 min-w-[165px]">
                         {parts.length === 0 ? (
-                          <span className="text-stone-500 italic text-[10px] font-sans">
-                            Tidak ada part tercatat (Jasa/Inspeksi)
+                          <span className="text-stone-500 italic text-[9.5px] font-sans">
+                            Tidak ada part
                           </span>
                         ) : (
                           <div className="flex flex-wrap gap-1">
                             {parts.slice(0, 3).map((p, idx) => (
                               <span
                                 key={idx}
-                                className="px-2 py-0.5 rounded text-[10px] bg-stone-950 text-stone-300 border border-stone-800 flex items-center gap-1"
+                                className="px-1.5 py-0.5 rounded text-[9.5px] bg-stone-950 text-stone-300 border border-stone-800 flex items-center gap-1"
                                 title={`PN: ${p.partNumber || '-'} (${p.qty} ${p.satuan})`}
                               >
                                 <Package className="w-2.5 h-2.5 text-amber-400 shrink-0" />
-                                <span className="font-semibold text-stone-200 truncate max-w-[130px]">
+                                <span className="font-semibold text-stone-200 truncate max-w-[100px]">
                                   {p.namaPart}
                                 </span>
                                 <span className="text-amber-400 font-bold">
@@ -2616,7 +2616,7 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                               </span>
                             ))}
                             {parts.length > 3 && (
-                              <span className="px-1.5 py-0.5 rounded text-[10px] bg-stone-800 text-stone-400 font-bold">
+                              <span className="px-1.5 py-0.5 rounded text-[9.5px] bg-stone-800 text-stone-400 font-bold">
                                 +{parts.length - 3} lainnya
                               </span>
                             )}
@@ -2624,25 +2624,25 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                         )}
                       </td>
 
-                      {/* 7. PIC Mekanik (Sinkron Hasil Update Harian - Tanpa Pelapor) */}
-                      <td className="px-3.5 py-3 whitespace-nowrap font-sans">
+                      {/* 8. PIC */}
+                      <td className="px-2 py-2.5 font-sans max-w-[130px]">
                         {(() => {
                           const pics = [latestUp?.pic1 || b.pic1, latestUp?.pic2 || b.pic2, latestUp?.pic3 || b.pic3].filter(Boolean).join(', ') || '-';
                           return (
                             <>
-                              <div className="text-amber-300 font-medium">
+                              <div className="text-amber-300 font-medium text-[10.5px] break-words leading-snug">
                                 {pics}
                               </div>
-                              <div className="text-[10px] text-stone-500">
-                                Pelapor: {b.pelapor || '-'}
+                              <div className="text-[9px] text-stone-500 truncate" title={b.pelapor || '-'}>
+                                Pel: {b.pelapor || '-'}
                               </div>
                             </>
                           );
                         })()}
                       </td>
 
-                      {/* 8. Tombol Detail & Kebutuhan Part */}
-                      <td className="px-3.5 py-3 whitespace-nowrap text-center" onClick={(e) => e.stopPropagation()}>
+                      {/* 9. Tombol Detail & Kebutuhan Part */}
+                      <td className="px-2 py-2.5 whitespace-nowrap text-center" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center justify-center gap-1.5">
                           {/* Print Dokumen MO */}
                           {canPrintPreview && (
