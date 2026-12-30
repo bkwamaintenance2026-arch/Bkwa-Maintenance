@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { 
   AssetUnit, 
+  ASSET_STATUS_OPTIONS,
   BreakdownRecord, 
   BreakdownPartJasaItem, 
   BreakdownComponentOption, 
@@ -146,6 +147,7 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
   const [startDate, setStartDate] = useState<string>('');
   const [endDate, setEndDate] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'READY' | 'BREAKDOWN' | 'LIMIT OPERASI' | 'PLANNING'>('ALL');
+  const [assetStatusFilter, setAssetStatusFilter] = useState<string>('ALL');
   const [componentFilter, setComponentFilter] = useState<string>('');
   const [searchKeyword, setSearchKeyword] = useState<string>('');
 
@@ -160,6 +162,7 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
     setStartDate('');
     setEndDate('');
     setStatusFilter('ALL');
+    setAssetStatusFilter('ALL');
     setComponentFilter('');
     setSearchKeyword('');
   };
@@ -232,7 +235,19 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
     });
   };
 
-  // Peta Jenis Unit dari Master Asset agar pencarian Jenis akurat
+  // Normalisasi status aset dari Modul 1 (Registrasi Aset)
+  const normalizeAssetStatus = (raw?: string): string => {
+    const clean = (raw || '').trim();
+    if (!clean) return '';
+    const lower = clean.toLowerCase();
+    if (lower === 'operasi etika 05') return 'Operasi Etika 05';
+    if (lower === 'operasi etika 09') return 'Operasi Etika 09';
+    if (lower === 'breakdown') return 'Breakdown';
+    if (lower === 'stanby' || lower === 'standby') return 'Stanby';
+    return clean;
+  };
+
+  // Peta Jenis Unit & Status Aset (Modul 1) agar pencocokan History Breakdown akurat
   const unitJenisByCnMap = useMemo(() => {
     const map = new Map<string, string>();
     units.forEach((u) => {
@@ -242,6 +257,28 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
       if (u.namaAlat) map.set(u.namaAlat.toLowerCase().trim(), jenisVal);
     });
     return map;
+  }, [units]);
+
+  const unitAssetStatusByCnMap = useMemo(() => {
+    const map = new Map<string, string>();
+    units.forEach((u) => {
+      const rawStatus = u.statusOperasional || (u as any).status || '';
+      const normalized = normalizeAssetStatus(rawStatus);
+      if (!normalized) return;
+      if (u.cnNew) map.set(u.cnNew.toLowerCase().trim(), normalized);
+      if (u.namaAlat) map.set(u.namaAlat.toLowerCase().trim(), normalized);
+    });
+    return map;
+  }, [units]);
+
+  // Opsi Status Aset dari Modul 1 (plus status lain yang mungkin ada pada data unit)
+  const assetStatusOptions = useMemo(() => {
+    const set = new Set<string>(ASSET_STATUS_OPTIONS);
+    units.forEach((u) => {
+      const normalized = normalizeAssetStatus(u.statusOperasional || (u as any).status || '');
+      if (normalized) set.add(normalized);
+    });
+    return Array.from(set);
   }, [units]);
 
   // Daftar opsi Jenis Unit unik
@@ -256,12 +293,20 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'id'));
   }, [units, breakdowns]);
 
-  // Opsi No Unit mengikuti Jenis Unit yang dipilih
+  // Opsi No Unit mengikuti Jenis Unit & Status Aset (Modul 1) yang dipilih
   const filteredUnitOptions = useMemo(() => {
-    if (!selectedJenis) return units;
-    const targetJenis = selectedJenis.toLowerCase().trim();
-    return units.filter((u) => (u.jenis || '').toLowerCase().trim() === targetJenis);
-  }, [units, selectedJenis]);
+    return units.filter((u) => {
+      if (selectedJenis) {
+        const targetJenis = selectedJenis.toLowerCase().trim();
+        if ((u.jenis || '').toLowerCase().trim() !== targetJenis) return false;
+      }
+      if (assetStatusFilter !== 'ALL') {
+        const unitStatus = normalizeAssetStatus(u.statusOperasional || (u as any).status || '');
+        if (unitStatus !== assetStatusFilter) return false;
+      }
+      return true;
+    });
+  }, [units, selectedJenis, assetStatusFilter]);
 
   const handleJenisChange = (newJenis: string) => {
     setSelectedJenis(newJenis);
@@ -279,6 +324,22 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
     }
   };
 
+  const handleAssetStatusChange = (newStatus: string) => {
+    setAssetStatusFilter(newStatus);
+    if (newStatus !== 'ALL' && selectedUnit) {
+      const stillValid = units.some((u) => {
+        const matchUnit =
+          (u.cnNew || '').toLowerCase().trim() === selectedUnit.toLowerCase().trim() ||
+          (u.namaAlat || '').toLowerCase().trim() === selectedUnit.toLowerCase().trim();
+        const unitStatus = normalizeAssetStatus(u.statusOperasional || (u as any).status || '');
+        return matchUnit && unitStatus === newStatus;
+      });
+      if (!stillValid) {
+        setSelectedUnit('');
+      }
+    }
+  };
+
   // Mode Filter-First: Wajib memilih minimal satu filter sebelum memuat daftar riwayat
   const hasActiveFilter = useMemo(() => {
     return Boolean(
@@ -288,9 +349,10 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
         endDate ||
         componentFilter ||
         searchKeyword.trim() ||
-        statusFilter !== 'ALL'
+        statusFilter !== 'ALL' ||
+        assetStatusFilter !== 'ALL'
     );
-  }, [selectedJenis, selectedUnit, startDate, endDate, componentFilter, searchKeyword, statusFilter]);
+  }, [selectedJenis, selectedUnit, startDate, endDate, componentFilter, searchKeyword, statusFilter, assetStatusFilter]);
 
   // Filtered Breakdowns (Kosong secara default sampai minimal satu filter dipilih)
   const filteredBreakdowns = useMemo(() => {
@@ -319,10 +381,19 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
         if (!matchUnit) return false;
       }
 
-      // 3. Filter Status
+      // 3. Filter Status Unit (Breakdown/Ready/Limit/Planning)
       if (statusFilter !== 'ALL') {
         const currentStatus = (b.statusUnit || 'BREAKDOWN').toUpperCase().trim();
         if (currentStatus !== statusFilter) return false;
+      }
+
+      // 3b. Filter Status Aset dari Modul 1 (Registrasi Aset)
+      if (assetStatusFilter !== 'ALL') {
+        const unitAssetStatus =
+          unitAssetStatusByCnMap.get((b.noUnit || '').toLowerCase().trim()) ||
+          unitAssetStatusByCnMap.get((b.namaAlat || '').toLowerCase().trim()) ||
+          '';
+        if (unitAssetStatus !== assetStatusFilter) return false;
       }
 
       // 4. Filter Komponen
@@ -376,8 +447,10 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
     breakdowns,
     selectedJenis,
     unitJenisByCnMap,
+    unitAssetStatusByCnMap,
     selectedUnit,
     statusFilter,
+    assetStatusFilter,
     componentFilter,
     startDate,
     endDate,
@@ -439,6 +512,7 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
       'No. Unit (CN New)',
       'Nama Alat',
       'Jenis Alat',
+      'Status Aset (Modul 1)',
       'Tanggal Breakdown',
       'Start Job',
       'Komponen',
@@ -457,12 +531,17 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
         : 'Tidak ada part/jasa tercatat';
 
       const pics = [b.pic1, b.pic2, b.pic3].filter(Boolean).join(', ') || b.pelapor || '-';
+      const unitAssetStatus =
+        unitAssetStatusByCnMap.get((b.noUnit || '').toLowerCase().trim()) ||
+        unitAssetStatusByCnMap.get((b.namaAlat || '').toLowerCase().trim()) ||
+        '-';
 
       return [
         `"${b.noMaintenanceOrder || b.noNotifikasi || '-'}"`,
         `"${b.noUnit || '-'}"`,
         `"${b.namaAlat || b.noLama || '-'}"`,
         `"${b.jenis || '-'}"`,
+        `"${unitAssetStatus}"`,
         `"${b.tanggal || '-'}"`,
         `"${b.startJob || '-'}"`,
         `"${b.component || '-'}"`,
@@ -477,7 +556,7 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
 
     const csvContent = '\uFEFF' + [
       `"PT BATU KALI WELANG AMPUH - LAPORAN DETAIL RIWAYAT BREAKDOWN"`,
-      `"Unit: ${selectedUnit || 'Semua Unit'} | Tanggal Cetak: ${new Date().toLocaleDateString('id-ID')} | Total Kasus: ${filteredBreakdowns.length}"`,
+      `"Unit: ${selectedUnit || 'Semua Unit'} | Status Aset: ${assetStatusFilter === 'ALL' ? 'Semua' : assetStatusFilter} | Tanggal Cetak: ${new Date().toLocaleDateString('id-ID')} | Total Kasus: ${filteredBreakdowns.length}"`,
       '',
       headers.join(','), 
       ...rows.map((e) => e.join(','))
@@ -1091,8 +1170,28 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
           </div>
         </div>
 
-        {/* Baris Kedua Filter: Komponen, Keyword Search, & Quick Period Buttons */}
+        {/* Baris Kedua Filter: Status Aset (Modul 1), Komponen, Keyword Search, & Quick Period Buttons */}
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-3.5 pt-1">
+          {/* Status Aset (Modul 1: Registrasi Aset) */}
+          <div className="lg:col-span-3">
+            <label className="block text-[11px] font-mono text-amber-400 font-semibold mb-1">
+              Status Aset (Modul 1):
+            </label>
+            <select
+              id="filter-history-asset-status"
+              value={assetStatusFilter}
+              onChange={(e) => handleAssetStatusChange(e.target.value)}
+              className="w-full bg-stone-950 border border-stone-700 rounded-xl px-3 py-2 text-xs text-amber-300 font-mono font-bold focus:ring-1 focus:ring-amber-500 focus:outline-none"
+            >
+              <option value="ALL">-- Semua Status Aset --</option>
+              {assetStatusOptions.map((st) => (
+                <option key={st} value={st}>
+                  {st}
+                </option>
+              ))}
+            </select>
+          </div>
+
           {/* Komponen Rusak */}
           <div className="lg:col-span-3">
             <label className="block text-[11px] font-mono text-stone-400 mb-1">
@@ -1113,7 +1212,7 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
           </div>
 
           {/* Search Keyword */}
-          <div className="lg:col-span-5">
+          <div className="lg:col-span-3">
             <label className="block text-[11px] font-mono text-stone-400 mb-1">
               Cari (No MO / Part / Problem / PIC):
             </label>
@@ -1123,14 +1222,14 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                 type="text"
                 value={searchKeyword}
                 onChange={(e) => setSearchKeyword(e.target.value)}
-                placeholder="Contoh: 260001, Filter Oli, Radiator, Joko, Engine..."
+                placeholder="260001, Filter Oli, Joko..."
                 className="w-full bg-stone-950 border border-stone-700 rounded-xl pl-9 pr-3 py-2 text-xs text-stone-200 placeholder-stone-600 focus:ring-1 focus:ring-amber-500 focus:outline-none"
               />
             </div>
           </div>
 
           {/* Quick Date Range Buttons */}
-          <div className="lg:col-span-4 flex flex-col justify-end">
+          <div className="lg:col-span-3 flex flex-col justify-end">
             <label className="block text-[11px] font-mono text-stone-400 mb-1">
               Pilihan Cepat Waktu:
             </label>
