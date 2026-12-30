@@ -41,7 +41,8 @@ import {
   Check,
   MapPin,
   Pencil,
-  AlertCircle
+  AlertCircle,
+  ArrowUpDown
 } from 'lucide-react';
 import { 
   getAllSparePartTransactions, 
@@ -151,6 +152,34 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
   const [componentFilter, setComponentFilter] = useState<string>('');
   const [searchKeyword, setSearchKeyword] = useState<string>('');
 
+  // Quick Sort & Filter khusus pada header "Daftar Riwayat Breakdown & Spare Part Terpasang"
+  const [listSortBy, setListSortBy] = useState<
+    | 'DATE_DESC'
+    | 'DATE_ASC'
+    | 'MO_DESC'
+    | 'MO_ASC'
+    | 'UNIT_ASC'
+    | 'UNIT_DESC'
+    | 'STATUS_ASC'
+    | 'COMPONENT_ASC'
+    | 'PARTS_DESC'
+    | 'PARTS_ASC'
+  >('DATE_DESC');
+  const [listQuickSearch, setListQuickSearch] = useState<string>('');
+  const [listQuickStatus, setListQuickStatus] = useState<'ALL' | 'READY' | 'BREAKDOWN' | 'LIMIT OPERASI' | 'PLANNING'>('ALL');
+  const [listQuickPartFilter, setListQuickPartFilter] = useState<'ALL' | 'WITH_PARTS' | 'WITHOUT_PARTS'>('ALL');
+
+  const hasQuickListFilter = Boolean(
+    listQuickSearch.trim() || listQuickStatus !== 'ALL' || listQuickPartFilter !== 'ALL'
+  );
+
+  const handleResetQuickListFilters = () => {
+    setListQuickSearch('');
+    setListQuickStatus('ALL');
+    setListQuickPartFilter('ALL');
+    setListSortBy('DATE_DESC');
+  };
+
   // Modal State
   const [activeModalRecord, setActiveModalRecord] = useState<BreakdownRecord | null>(null);
   const [activeModalTab, setActiveModalTab] = useState<'PARTS' | 'PROBLEM' | 'TIMELINE' | 'WAREHOUSE'>('PARTS');
@@ -165,6 +194,10 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
     setAssetStatusFilter('ALL');
     setComponentFilter('');
     setSearchKeyword('');
+    setListQuickSearch('');
+    setListQuickStatus('ALL');
+    setListQuickPartFilter('ALL');
+    setListSortBy('DATE_DESC');
   };
 
   // Quick Date Setters
@@ -456,6 +489,87 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
     endDate,
     searchKeyword,
   ]);
+
+  // Hasil akhir daftar riwayat setelah Quick Filter & Sort By pada Header Daftar
+  const displayedBreakdowns = useMemo(() => {
+    let list = filteredBreakdowns;
+
+    if (listQuickStatus !== 'ALL') {
+      list = list.filter((b) => (b.statusUnit || 'BREAKDOWN').toUpperCase().trim() === listQuickStatus);
+    }
+
+    if (listQuickPartFilter !== 'ALL') {
+      list = list.filter((b) => {
+        const partsCount = extractAllPartsFromRecord(b).length;
+        return listQuickPartFilter === 'WITH_PARTS' ? partsCount > 0 : partsCount === 0;
+      });
+    }
+
+    if (listQuickSearch.trim()) {
+      const q = listQuickSearch.toLowerCase().trim();
+      list = list.filter((b) => {
+        const mo = (b.noMaintenanceOrder || b.noNotifikasi || '').toLowerCase();
+        const unit = (b.noUnit || '').toLowerCase();
+        const alat = (b.namaAlat || b.noLama || '').toLowerCase();
+        const jenis = (b.jenis || '').toLowerCase();
+        const comp = (b.component || '').toLowerCase();
+        const problem = (b.detailProblem || '').toLowerCase();
+        const kerusakan = (b.detailKerusakan || '').toLowerCase();
+        const pic = `${b.pelapor || ''} ${b.pic1 || ''} ${b.pic2 || ''} ${b.pic3 || ''}`.toLowerCase();
+        const directMatch =
+          mo.includes(q) ||
+          unit.includes(q) ||
+          alat.includes(q) ||
+          jenis.includes(q) ||
+          comp.includes(q) ||
+          problem.includes(q) ||
+          kerusakan.includes(q) ||
+          pic.includes(q);
+        if (directMatch) return true;
+        const parts = extractAllPartsFromRecord(b);
+        return parts.some(
+          (p) =>
+            (p.namaPart || '').toLowerCase().includes(q) ||
+            (p.partNumber || '').toLowerCase().includes(q)
+        );
+      });
+    }
+
+    const sorted = [...list].sort((a, b) => {
+      const getDateKey = (r: BreakdownRecord) => `${r.tanggal || r.startJob || ''} ${r.jamStart || r.jamBreakdown || ''}`.trim();
+      const getMoKey = (r: BreakdownRecord) => (r.noMaintenanceOrder || r.noNotifikasi || '').toString().trim();
+      const getUnitKey = (r: BreakdownRecord) => `${r.noUnit || ''} ${r.namaAlat || ''}`.trim();
+      const getStatusKey = (r: BreakdownRecord) => (r.statusUnit || 'BREAKDOWN').toUpperCase().trim();
+      const getCompKey = (r: BreakdownRecord) => (r.component || '').toLowerCase().trim();
+
+      switch (listSortBy) {
+        case 'DATE_ASC':
+          return getDateKey(a).localeCompare(getDateKey(b), 'id');
+        case 'DATE_DESC':
+          return getDateKey(b).localeCompare(getDateKey(a), 'id');
+        case 'MO_ASC':
+          return getMoKey(a).localeCompare(getMoKey(b), 'id', { numeric: true });
+        case 'MO_DESC':
+          return getMoKey(b).localeCompare(getMoKey(a), 'id', { numeric: true });
+        case 'UNIT_ASC':
+          return getUnitKey(a).localeCompare(getUnitKey(b), 'id', { numeric: true });
+        case 'UNIT_DESC':
+          return getUnitKey(b).localeCompare(getUnitKey(a), 'id', { numeric: true });
+        case 'STATUS_ASC':
+          return getStatusKey(a).localeCompare(getStatusKey(b), 'id');
+        case 'COMPONENT_ASC':
+          return getCompKey(a).localeCompare(getCompKey(b), 'id');
+        case 'PARTS_DESC':
+          return extractAllPartsFromRecord(b).length - extractAllPartsFromRecord(a).length;
+        case 'PARTS_ASC':
+          return extractAllPartsFromRecord(a).length - extractAllPartsFromRecord(b).length;
+        default:
+          return 0;
+      }
+    });
+
+    return sorted;
+  }, [filteredBreakdowns, listQuickSearch, listQuickStatus, listQuickPartFilter, listSortBy]);
 
   // Statistik Agregasi untuk Data yang Terfilter
   const stats = useMemo(() => {
@@ -1397,13 +1511,15 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
             </h3>
             <p className="text-xs text-stone-400 mt-0.5">
               {hasActiveFilter
-                ? `Menampilkan ${filteredBreakdowns.length} order perbaikan sesuai kriteria filter yang dipilih.`
+                ? hasQuickListFilter
+                  ? `Menampilkan ${displayedBreakdowns.length} dari ${filteredBreakdowns.length} order perbaikan (hasil filter cepat & sort).`
+                  : `Menampilkan ${displayedBreakdowns.length} order perbaikan sesuai kriteria filter yang dipilih.`
                 : 'Daftar disembunyikan sementara agar ringan — pilih Rentang Tanggal, Jenis Unit, atau No Unit untuk menampilkan data.'}
             </p>
           </div>
 
           {/* Switcher Tampilan: Kartu No MO vs Tabel Ringkas */}
-          <div className="flex items-center gap-1 p-1 bg-stone-950 rounded-xl border border-stone-800 text-xs font-mono">
+          <div className="flex items-center gap-1 p-1 bg-stone-950 rounded-xl border border-stone-800 text-xs font-mono shrink-0">
             <button
               type="button"
               onClick={() => setViewMode('CARDS')}
@@ -1430,6 +1546,103 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
             </button>
           </div>
         </div>
+
+        {/* Toolbar Sort By & Filter Cepat di Header Daftar Riwayat */}
+        {hasActiveFilter && filteredBreakdowns.length > 0 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 p-3 rounded-xl bg-stone-950/70 border border-stone-800/90">
+            {/* Cari Cepat di dalam hasil */}
+            <div className="lg:col-span-4 relative">
+              <Search className="w-3.5 h-3.5 text-stone-500 absolute left-3 top-2.5 pointer-events-none" />
+              <input
+                id="input-history-quick-search"
+                type="text"
+                value={listQuickSearch}
+                onChange={(e) => setListQuickSearch(e.target.value)}
+                placeholder="Cari cepat MO / Unit / Part / PN / PIC..."
+                className="w-full bg-stone-900 border border-stone-700/80 rounded-xl pl-8 pr-8 py-1.5 text-xs text-stone-100 placeholder-stone-500 focus:outline-none focus:ring-1 focus:ring-amber-500"
+              />
+              {listQuickSearch && (
+                <button
+                  type="button"
+                  onClick={() => setListQuickSearch('')}
+                  className="absolute right-2.5 top-2 text-stone-500 hover:text-stone-200"
+                  title="Hapus pencarian cepat"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {/* Filter Cepat Status Breakdown */}
+            <div className="lg:col-span-2">
+              <select
+                id="select-history-quick-status"
+                value={listQuickStatus}
+                onChange={(e) => setListQuickStatus(e.target.value as any)}
+                className="w-full bg-stone-900 border border-stone-700/80 rounded-xl px-2.5 py-1.5 text-xs text-stone-200 font-mono focus:outline-none focus:ring-1 focus:ring-amber-500"
+                title="Filter cepat berdasarkan status pekerjaan unit"
+              >
+                <option value="ALL">Semua Status</option>
+                <option value="READY">READY</option>
+                <option value="BREAKDOWN">BREAKDOWN</option>
+                <option value="LIMIT OPERASI">LIMIT OPERASI</option>
+                <option value="PLANNING">PLANNING</option>
+              </select>
+            </div>
+
+            {/* Filter Cepat Ketersediaan Spare Part */}
+            <div className="lg:col-span-2">
+              <select
+                id="select-history-quick-part"
+                value={listQuickPartFilter}
+                onChange={(e) => setListQuickPartFilter(e.target.value as any)}
+                className="w-full bg-stone-900 border border-stone-700/80 rounded-xl px-2.5 py-1.5 text-xs text-stone-200 font-mono focus:outline-none focus:ring-1 focus:ring-amber-500"
+                title="Filter cepat order yang memiliki spare part terpasang"
+              >
+                <option value="ALL">Semua MO</option>
+                <option value="WITH_PARTS">Ada Part Terpasang</option>
+                <option value="WITHOUT_PARTS">Tanpa Part</option>
+              </select>
+            </div>
+
+            {/* Sort By Dropdown */}
+            <div className="lg:col-span-3 relative">
+              <ArrowUpDown className="w-3.5 h-3.5 text-amber-400 absolute left-2.5 top-2.5 pointer-events-none" />
+              <select
+                id="select-history-sort-by"
+                value={listSortBy}
+                onChange={(e) => setListSortBy(e.target.value as any)}
+                className="w-full bg-stone-900 border border-amber-500/40 rounded-xl pl-8 pr-2.5 py-1.5 text-xs text-amber-300 font-mono font-bold focus:outline-none focus:ring-1 focus:ring-amber-500"
+                title="Urutkan daftar riwayat breakdown"
+              >
+                <option value="DATE_DESC">Sort: Tanggal Terbaru</option>
+                <option value="DATE_ASC">Sort: Tanggal Terlama</option>
+                <option value="MO_DESC">Sort: No. MO (Terbaru)</option>
+                <option value="MO_ASC">Sort: No. MO (A–Z)</option>
+                <option value="UNIT_ASC">Sort: No. Unit (A–Z)</option>
+                <option value="UNIT_DESC">Sort: No. Unit (Z–A)</option>
+                <option value="STATUS_ASC">Sort: Status Unit (A–Z)</option>
+                <option value="COMPONENT_ASC">Sort: Komponen (A–Z)</option>
+                <option value="PARTS_DESC">Sort: Part Terbanyak</option>
+                <option value="PARTS_ASC">Sort: Part Tersedikit</option>
+              </select>
+            </div>
+
+            {/* Reset Cepat */}
+            <div className="lg:col-span-1 flex items-center justify-end">
+              <button
+                type="button"
+                onClick={handleResetQuickListFilters}
+                disabled={!hasQuickListFilter && listSortBy === 'DATE_DESC'}
+                className="w-full lg:w-auto px-2.5 py-1.5 rounded-xl bg-stone-800 hover:bg-stone-700 disabled:opacity-40 text-stone-200 border border-stone-700 text-xs font-mono font-bold transition flex items-center justify-center gap-1"
+                title="Reset filter cepat & urutan daftar"
+              >
+                <RotateCcw className="w-3.5 h-3.5 text-amber-400" />
+                <span className="lg:hidden">Reset</span>
+              </button>
+            </div>
+          </div>
+        )}
 
         {!hasActiveFilter ? (
           <div className="text-center py-12 px-4 border border-dashed border-stone-800 rounded-xl bg-stone-950/50 space-y-4">
@@ -1489,10 +1702,30 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
               <span>Reset Filter</span>
             </button>
           </div>
+        ) : displayedBreakdowns.length === 0 ? (
+          <div className="text-center py-10 border border-dashed border-stone-800 rounded-xl bg-stone-950/40 space-y-3">
+            <Search className="w-9 h-9 text-amber-400 mx-auto" />
+            <div>
+              <p className="text-sm text-stone-200 font-mono font-bold">
+                Tidak Ada Riwayat yang Cocok dengan Filter Cepat
+              </p>
+              <p className="text-xs text-stone-400 mt-1 max-w-md mx-auto">
+                Ditemukan {filteredBreakdowns.length} data dari filter utama, namun belum ada yang cocok dengan kata kunci atau filter cepat di header daftar.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleResetQuickListFilters}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-stone-800 hover:bg-stone-700 text-amber-400 border border-stone-700 text-xs font-mono font-bold transition"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset Filter Cepat</span>
+            </button>
+          </div>
         ) : viewMode === 'CARDS' ? (
           /* TAMPILAN KARTU NO MO DENGAN TABEL RINCIAN UPDATE HARIAN */
           <div className="space-y-6">
-            {filteredBreakdowns.map((b) => {
+            {displayedBreakdowns.map((b) => {
               const parts = extractAllPartsFromRecord(b);
               const moNumber = b.noMaintenanceOrder || b.noNotifikasi || '-';
 
@@ -2025,7 +2258,7 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                 </tr>
               </thead>
               <tbody className="divide-y divide-stone-800/60 font-mono text-[11px]">
-                {filteredBreakdowns.map((b) => {
+                {displayedBreakdowns.map((b) => {
                   const parts = extractAllPartsFromRecord(b);
                   const isReady = (b.statusUnit || 'BREAKDOWN').toUpperCase().trim() === 'READY';
                   const isLimit = (b.statusUnit || '').toUpperCase().trim() === 'LIMIT OPERASI';
