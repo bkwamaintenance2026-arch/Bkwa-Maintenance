@@ -207,6 +207,7 @@ export function prepareManpowerSheetData(manpower: ManpowerData[]): any[][] {
     'Nama Lengkap',
     'Jabatan / Posisi',
     'Status Karyawan',
+    'Site',
     'Nomor Telepon / WA',
     'Tanggal Masuk Kerja',
     'Keterangan'
@@ -217,6 +218,7 @@ export function prepareManpowerSheetData(manpower: ManpowerData[]): any[][] {
     m.nama || '',
     m.jabatan || '',
     m.statusKaryawan || '',
+    m.site || '',
     m.noWa || '',
     m.tglMasukKerja || '',
     m.keterangan || ''

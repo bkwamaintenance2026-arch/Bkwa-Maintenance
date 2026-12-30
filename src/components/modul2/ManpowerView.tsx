@@ -3,6 +3,7 @@ import {
   ManpowerData, 
   MANPOWER_JABATAN_OPTIONS, 
   STATUS_KARYAWAN_OPTIONS,
+  MANPOWER_SITE_OPTIONS,
   StatusKaryawan,
   MechanicWorkLogRecord,
   CatatanHarianManpowerRecord,
@@ -37,7 +38,8 @@ import {
   ClipboardList,
   UserCheck,
   Printer,
-  Award
+  Award,
+  MapPin
 } from 'lucide-react';
 import { 
   isDeveloper,
@@ -80,6 +82,7 @@ const EMPTY_FORM = {
   jabatan: '',
   noWa: '',
   statusKaryawan: '',
+  site: '',
   tglMasukKerja: '',
   jatahCutiTahunan: '0',
   keterangan: '',
@@ -153,12 +156,13 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
     jabatan: 'ALL',
     noWa: '',
     statusKaryawan: 'ALL',
+    site: 'ALL',
     tglMasukKerja: '',
     keterangan: '',
   });
   const hasActiveColFilters = useMemo(() => {
     return Object.entries(colFilters).some(([k, v]) =>
-      k === 'jabatan' || k === 'statusKaryawan' ? v !== 'ALL' : String(v).trim() !== ''
+      k === 'jabatan' || k === 'statusKaryawan' || k === 'site' ? v !== 'ALL' : String(v).trim() !== ''
     );
   }, [colFilters]);
   const handleResetFilters = () => {
@@ -169,6 +173,7 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
       jabatan: 'ALL',
       noWa: '',
       statusKaryawan: 'ALL',
+      site: 'ALL',
       tglMasukKerja: '',
       keterangan: '',
     });
@@ -217,6 +222,7 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
       !formData.jabatan.trim() &&
       !formData.noWa.trim() &&
       !formData.statusKaryawan.trim() &&
+      !formData.site.trim() &&
       !formData.tglMasukKerja.trim() &&
       !formData.keterangan.trim()
     ) {
@@ -234,6 +240,7 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
       jabatan: formData.jabatan.trim(),
       noWa: formData.noWa.trim(),
       statusKaryawan: formData.statusKaryawan.trim(),
+      site: formData.site.trim(),
       tglMasukKerja: formData.tglMasukKerja.trim(),
       jatahCutiTahunan: parsedLeaveQuota,
       keterangan: formData.keterangan.trim(),
@@ -271,6 +278,7 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
       jabatan: mp.jabatan || '',
       noWa: mp.noWa || '',
       statusKaryawan: mp.statusKaryawan || '',
+      site: mp.site || '',
       tglMasukKerja: mp.tglMasukKerja || '',
       jatahCutiTahunan: String(mp.jatahCutiTahunan ?? 0),
       keterangan: mp.keterangan || '',
@@ -300,6 +308,7 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
         jabatan: mp.jabatan || '',
         noWa: mp.noWa || '',
         statusKaryawan: mp.statusKaryawan || '',
+        site: mp.site || '',
         tglMasukKerja: mp.tglMasukKerja || '',
         jatahCutiTahunan: cleanQuota,
         keterangan: mp.keterangan || '',
@@ -469,6 +478,7 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
       'JABATAN',
       'NO WHATSAPP',
       'STATUS KARYAWAN',
+      'SITE',
       'TGL MASUK KERJA',
       'JATAH CUTI (HARI)',
       'KETERANGAN'
@@ -479,6 +489,7 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
       `"${(m.jabatan || '').replace(/"/g, '""')}"`,
       `"${m.noWa || ''}"`,
       `"${m.statusKaryawan || ''}"`,
+      `"${(m.site || '').replace(/"/g, '""')}"`,
       `"${m.tglMasukKerja || ''}"`,
       `"${m.jatahCutiTahunan ?? 0}"`,
       `"${(m.keterangan || '').replace(/"/g, '""')}"`,
@@ -540,7 +551,11 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
     const harianLepas = manpowerList.filter((m) => m.statusKaryawan === 'HARIAN LEPAS').length;
     const etikaSby = manpowerList.filter((m) => m.statusKaryawan === 'Etika 05 Sby' || (m.statusKaryawan || '').includes('Etika 05')).length;
     const kemitraanMagang = manpowerList.filter((m) => ['KEMITRAAN', 'MAGANG'].includes(m.statusKaryawan as string)).length;
-    return { total, tetap, kontrak, harianLepas, etikaSby, kemitraanMagang };
+    const pensiun = manpowerList.filter((m) => m.statusKaryawan === 'PENSIUN').length;
+    const phk = manpowerList.filter((m) => m.statusKaryawan === 'PHK').length;
+    const resign = manpowerList.filter((m) => m.statusKaryawan === 'RESIGN').length;
+    const keluar = pensiun + phk + resign;
+    return { total, tetap, kontrak, harianLepas, etikaSby, kemitraanMagang, pensiun, phk, resign, keluar };
   }, [manpowerList]);
 
   // Opsi unik jabatan dari master + list
@@ -560,6 +575,7 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
       if (colFilters.jabatan !== 'ALL' && (m.jabatan || '').toLowerCase().trim() !== colFilters.jabatan.toLowerCase().trim()) return false;
       if (colFilters.noWa && !(m.noWa || '').toLowerCase().includes(colFilters.noWa.toLowerCase().trim())) return false;
       if (colFilters.statusKaryawan !== 'ALL' && (m.statusKaryawan || '') !== colFilters.statusKaryawan) return false;
+      if (colFilters.site !== 'ALL' && (m.site || '') !== colFilters.site) return false;
       if (colFilters.tglMasukKerja && !(m.tglMasukKerja || '').toLowerCase().includes(colFilters.tglMasukKerja.toLowerCase().trim())) return false;
       if (colFilters.keterangan && !(m.keterangan || '').toLowerCase().includes(colFilters.keterangan.toLowerCase().trim())) return false;
 
@@ -571,6 +587,7 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
         (m.jabatan && m.jabatan.toLowerCase().includes(q)) ||
         (m.noWa && m.noWa.toLowerCase().includes(q)) ||
         (m.statusKaryawan && m.statusKaryawan.toLowerCase().includes(q)) ||
+        (m.site && m.site.toLowerCase().includes(q)) ||
         (m.tglMasukKerja && m.tglMasukKerja.toLowerCase().includes(q)) ||
         (m.keterangan && m.keterangan.toLowerCase().includes(q))
       );
@@ -787,7 +804,7 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
         /* ======================================================================= */
         <>
           {/* KPI SUMMARY BAR STATUS KARYAWAN */}
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-3">
             <div className="bg-stone-900/80 border border-stone-800/90 rounded-2xl p-3 shadow-md">
               <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-stone-400 block mb-1">
                 TOTAL PERSONIL
@@ -846,6 +863,21 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
                 <span className="text-xl font-black font-mono text-cyan-400">{manpowerStats.kemitraanMagang}</span>
                 <span className="text-xs font-mono text-stone-500">Orang</span>
               </div>
+            </div>
+
+            <div className="bg-stone-900/80 border border-stone-800/90 rounded-2xl p-3 shadow-md">
+              <span className="text-[10px] font-mono font-bold uppercase tracking-wider text-rose-400 block mb-1">
+                PENSIUN / PHK / RESIGN
+              </span>
+              <div className="flex items-baseline gap-1">
+                <span className="text-xl font-black font-mono tabular-nums text-rose-400">{manpowerStats.keluar}</span>
+                <span className="text-xs font-mono text-stone-500">Orang</span>
+              </div>
+              {manpowerStats.keluar > 0 && (
+                <div className="mt-1 text-[9px] font-mono text-stone-400 tabular-nums">
+                  Pensiun {manpowerStats.pensiun} • PHK {manpowerStats.phk} • Resign {manpowerStats.resign}
+                </div>
+              )}
             </div>
           </div>
 
@@ -992,7 +1024,30 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
                   </div>
                 </div>
 
-                {/* 6. TGL. MASUK KERJA */}
+                {/* 6. PEMILIHAN SITE */}
+                <div>
+                  <label className="block text-[11px] font-mono font-bold uppercase tracking-wider text-amber-400 mb-1">
+                    SITE
+                  </label>
+                  <div className="relative">
+                    <select
+                      id="field-manpower-site"
+                      value={formData.site}
+                      onChange={(e) => setFormData({ ...formData, site: e.target.value })}
+                      className="w-full bg-stone-800/90 border border-stone-700 rounded-xl pl-9 pr-3 py-2 text-xs text-stone-100 font-semibold focus:outline-none focus:ring-2 focus:ring-amber-500"
+                    >
+                      <option value="">-- Pilih Site --</option>
+                      {MANPOWER_SITE_OPTIONS.map((site) => (
+                        <option key={site} value={site}>
+                          {site}
+                        </option>
+                      ))}
+                    </select>
+                    <MapPin className="w-3.5 h-3.5 text-stone-400 absolute left-3 top-2.5 pointer-events-none" />
+                  </div>
+                </div>
+
+                {/* 7. TGL. MASUK KERJA */}
                 <div>
                   <div className="flex items-center justify-between mb-1">
                     <label className="block text-[11px] font-mono font-bold uppercase tracking-wider text-stone-300">
@@ -1055,7 +1110,7 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
                 </div>
 
                 {/* 8. KETERANGAN TAMBAHAN */}
-                <div className="sm:col-span-2 lg:col-span-2">
+                <div className="sm:col-span-2 lg:col-span-1">
                   <label className="block text-[11px] font-mono font-bold uppercase tracking-wider text-stone-300 mb-1">
                     KETERANGAN TAMBAHAN
                   </label>
@@ -1096,7 +1151,7 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
                   )}
 
                   {/* Reset form jika ada yang sedang diisi/diedit */}
-                  {(canInsert || canEdit) && (editingId || formData.nik || formData.nama || formData.jabatan || formData.noWa || formData.statusKaryawan || formData.keterangan) && (
+                  {(canInsert || canEdit) && (editingId || formData.nik || formData.nama || formData.jabatan || formData.noWa || formData.statusKaryawan || formData.site || formData.keterangan) && (
                     <button
                       type="button"
                       onClick={handleResetForm}
@@ -1198,13 +1253,9 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
               <table className="w-full text-left text-xs">
                 <thead className="bg-stone-950/80 text-stone-400 uppercase font-mono text-[10px] tracking-wider border-b border-stone-800">
                   <tr>
-                    {renderSortHeader('NIK', 'nik')}
                     {renderSortHeader('NAMA', 'nama')}
                     {renderSortHeader('JABATAN', 'jabatan')}
-                    {renderSortHeader('NO WA', 'noWa')}
-                    {renderSortHeader('STATUS KARYAWAN', 'statusKaryawan')}
-                    {renderSortHeader('TGL. MASUK', 'tglMasukKerja')}
-                    <th className="py-3 px-3 text-center whitespace-nowrap">JATAH CUTI</th>
+                    {renderSortHeader('SITE', 'site')}
                     {renderSortHeader('KETERANGAN', 'keterangan')}
                     <th className="py-3 px-3 text-center sticky right-0 bg-stone-950/90 shadow-l">
                       AKSI
@@ -1215,26 +1266,17 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
                     <th className="p-1.5">
                       <input
                         type="text"
-                        value={colFilters.nik}
-                        onChange={(e) => setColFilters((p) => ({ ...p, nik: e.target.value }))}
-                        placeholder="Filter NIK..."
-                        className="w-full min-w-[80px] bg-stone-950 border border-stone-700/80 rounded-lg px-2 py-1 text-[11px] font-mono text-stone-200 placeholder-stone-500 focus:outline-none focus:border-amber-500"
-                      />
-                    </th>
-                    <th className="p-1.5">
-                      <input
-                        type="text"
                         value={colFilters.nama}
                         onChange={(e) => setColFilters((p) => ({ ...p, nama: e.target.value }))}
                         placeholder="Filter Nama..."
-                        className="w-full min-w-[110px] bg-stone-950 border border-stone-700/80 rounded-lg px-2 py-1 text-[11px] font-sans text-stone-200 placeholder-stone-500 focus:outline-none focus:border-amber-500"
+                        className="w-full min-w-[130px] bg-stone-950 border border-stone-700/80 rounded-lg px-2 py-1 text-[11px] font-sans text-stone-200 placeholder-stone-500 focus:outline-none focus:border-amber-500"
                       />
                     </th>
                     <th className="p-1.5">
                       <select
                         value={colFilters.jabatan}
                         onChange={(e) => setColFilters((p) => ({ ...p, jabatan: e.target.value }))}
-                        className="w-full min-w-[110px] bg-stone-950 border border-stone-700/80 rounded-lg px-2 py-1 text-[11px] font-sans text-stone-200 focus:outline-none focus:border-amber-500"
+                        className="w-full min-w-[130px] bg-stone-950 border border-stone-700/80 rounded-lg px-2 py-1 text-[11px] font-sans text-stone-200 focus:outline-none focus:border-amber-500"
                       >
                         <option value="ALL">Semua Jabatan</option>
                         {jabatanFilterOptions.map((j) => (
@@ -1243,22 +1285,13 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
                       </select>
                     </th>
                     <th className="p-1.5">
-                      <input
-                        type="text"
-                        value={colFilters.noWa}
-                        onChange={(e) => setColFilters((p) => ({ ...p, noWa: e.target.value }))}
-                        placeholder="Filter No WA..."
-                        className="w-full min-w-[95px] bg-stone-950 border border-stone-700/80 rounded-lg px-2 py-1 text-[11px] font-mono text-stone-200 placeholder-stone-500 focus:outline-none focus:border-amber-500"
-                      />
-                    </th>
-                    <th className="p-1.5">
                       <select
-                        value={colFilters.statusKaryawan}
-                        onChange={(e) => setColFilters((p) => ({ ...p, statusKaryawan: e.target.value }))}
-                        className="w-full min-w-[110px] bg-stone-950 border border-stone-700/80 rounded-lg px-2 py-1 text-[11px] font-mono text-stone-200 focus:outline-none focus:border-amber-500"
+                        value={colFilters.site}
+                        onChange={(e) => setColFilters((p) => ({ ...p, site: e.target.value }))}
+                        className="w-full min-w-[140px] bg-stone-950 border border-stone-700/80 rounded-lg px-2 py-1 text-[11px] font-mono text-stone-200 focus:outline-none focus:border-amber-500"
                       >
-                        <option value="ALL">Semua Status</option>
-                        {STATUS_KARYAWAN_OPTIONS.map((st) => (
+                        <option value="ALL">Semua Site</option>
+                        {MANPOWER_SITE_OPTIONS.map((st) => (
                           <option key={st} value={st}>{st}</option>
                         ))}
                       </select>
@@ -1266,22 +1299,10 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
                     <th className="p-1.5">
                       <input
                         type="text"
-                        value={colFilters.tglMasukKerja}
-                        onChange={(e) => setColFilters((p) => ({ ...p, tglMasukKerja: e.target.value }))}
-                        placeholder="YYYY-MM-DD..."
-                        className="w-full min-w-[90px] bg-stone-950 border border-stone-700/80 rounded-lg px-2 py-1 text-[11px] font-mono text-stone-200 placeholder-stone-500 focus:outline-none focus:border-amber-500"
-                      />
-                    </th>
-                    <th className="p-1.5 text-center text-[10px] font-mono text-stone-500">
-                      Hari/Th
-                    </th>
-                    <th className="p-1.5">
-                      <input
-                        type="text"
                         value={colFilters.keterangan}
                         onChange={(e) => setColFilters((p) => ({ ...p, keterangan: e.target.value }))}
                         placeholder="Filter Keterangan..."
-                        className="w-full min-w-[110px] bg-stone-950 border border-stone-700/80 rounded-lg px-2 py-1 text-[11px] font-sans text-stone-200 placeholder-stone-500 focus:outline-none focus:border-amber-500"
+                        className="w-full min-w-[140px] bg-stone-950 border border-stone-700/80 rounded-lg px-2 py-1 text-[11px] font-sans text-stone-200 placeholder-stone-500 focus:outline-none focus:border-amber-500"
                       />
                     </th>
                     <th className="p-1.5 text-center sticky right-0 bg-stone-900/95">
@@ -1302,30 +1323,6 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
                     sortedList.map((mp) => {
                       const isBeingEdited = editingId === mp.id;
 
-                      // Styling badge untuk status karyawan
-                      const getStatusBadge = (status?: string) => {
-                        if (!status) return '-';
-                        let colorClass = 'bg-stone-800 border-stone-700 text-stone-200';
-                        if (status === 'Etika 05 Sby' || status.includes('Etika 05')) {
-                          colorClass = 'bg-amber-950/70 border-amber-500/70 text-amber-300 shadow-sm';
-                        } else if (status === 'TETAP') {
-                          colorClass = 'bg-emerald-950/50 border-emerald-700/60 text-emerald-300';
-                        } else if (status === 'KONTRAK') {
-                          colorClass = 'bg-blue-950/50 border-blue-700/60 text-blue-300';
-                        } else if (status === 'HARIAN LEPAS') {
-                          colorClass = 'bg-amber-950/50 border-amber-700/60 text-amber-300';
-                        } else if (status === 'KEMITRAAN') {
-                          colorClass = 'bg-purple-950/50 border-purple-700/60 text-purple-300';
-                        } else if (status === 'MAGANG') {
-                          colorClass = 'bg-cyan-950/50 border-cyan-700/60 text-cyan-300';
-                        }
-                        return (
-                          <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-mono font-bold border ${colorClass}`}>
-                            {status}
-                          </span>
-                        );
-                      };
-
                       return (
                         <tr
                           key={mp.id}
@@ -1335,11 +1332,6 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
                               : 'hover:bg-stone-800/40'
                           }`}
                         >
-                          {/* NIK */}
-                          <td className="py-3 px-3 font-mono font-bold text-amber-400 whitespace-nowrap">
-                            {mp.nik || '-'}
-                          </td>
-
                           {/* NAMA */}
                           <td className="py-3 px-3 font-bold text-stone-100 whitespace-nowrap">
                             {mp.nama || '-'}
@@ -1356,41 +1348,20 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
                             )}
                           </td>
 
-                          {/* NO WA */}
-                          <td className="py-3 px-3 font-mono text-stone-300 whitespace-nowrap">
-                            {mp.noWa ? (
-                              <span className="inline-flex items-center gap-1 text-emerald-400">
-                                <Phone className="w-3 h-3 shrink-0" />
-                                {mp.noWa}
-                              </span>
-                            ) : (
-                              '-'
-                            )}
-                          </td>
-
-                          {/* STATUS KARYAWAN */}
+                          {/* SITE */}
                           <td className="py-3 px-3 whitespace-nowrap">
-                            {getStatusBadge(mp.statusKaryawan)}
-                          </td>
-
-                          {/* TGL. MASUK KERJA */}
-                          <td className="py-3 px-3 font-mono text-stone-300 whitespace-nowrap">
-                            {formatDisplayDate(mp.tglMasukKerja)}
-                          </td>
-
-                          {/* JATAH CUTI TAHUNAN */}
-                          <td className="py-3 px-3 font-mono tabular-nums text-center whitespace-nowrap">
-                            {(mp.jatahCutiTahunan ?? 0) > 0 ? (
-                              <span className="inline-block px-2 py-0.5 rounded bg-emerald-950/50 border border-emerald-700/60 text-emerald-300 text-[11px] font-bold">
-                                {mp.jatahCutiTahunan} Hari
+                            {mp.site ? (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-stone-800 border border-stone-700 text-amber-300">
+                                <MapPin className="w-3 h-3 shrink-0" />
+                                {mp.site}
                               </span>
                             ) : (
-                              <span className="text-stone-500 text-[11px]">0 Hari</span>
+                              <span className="text-stone-500">-</span>
                             )}
                           </td>
 
                           {/* KETERANGAN */}
-                          <td className="py-3 px-3 text-stone-300 max-w-xs truncate">
+                          <td className="py-3 px-3 text-stone-300 max-w-sm truncate">
                             {mp.keterangan || '-'}
                           </td>
 
@@ -1449,7 +1420,7 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
                     })
                   ) : (
                     <tr>
-                      <td colSpan={9} className="py-12 text-center text-stone-400 text-xs">
+                      <td colSpan={5} className="py-12 text-center text-stone-400 text-xs">
                         {manpowerList.length === 0 ? (
                           <div className="space-y-1">
                             <p className="font-bold text-stone-300">Belum ada data manpower yang terdaftar.</p>
@@ -1520,6 +1491,13 @@ export const ManpowerView: React.FC<ManpowerViewProps> = ({
                       <span className="text-stone-400 uppercase font-mono text-[10px]">STATUS KARYAWAN:</span>
                       <span className="px-2 py-0.5 rounded bg-stone-800 border border-stone-700 font-bold text-stone-200 text-xs">
                         {viewingData.statusKaryawan || '-'}
+                      </span>
+                    </div>
+
+                    <div className="flex justify-between border-b border-stone-800 pb-2">
+                      <span className="text-stone-400 uppercase font-mono text-[10px]">SITE:</span>
+                      <span className="px-2 py-0.5 rounded bg-stone-800 border border-stone-700 font-bold text-amber-300 font-mono text-xs">
+                        {viewingData.site || '-'}
                       </span>
                     </div>
 

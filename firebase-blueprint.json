@@ -49,6 +49,7 @@
         "jabatan": { "type": "string", "maxLength": 100 },
         "departemen": { "type": "string", "maxLength": 100 },
         "lokasi": { "type": "string", "maxLength": 100 },
+        "site": { "type": "string", "maxLength": 100 },
         "noWa": { "type": "string", "maxLength": 50 },
         "tglMasukKerja": { "type": "string", "maxLength": 50 },
         "jatahCutiTahunan": { "type": "number" },

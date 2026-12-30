@@ -193,7 +193,10 @@ export type StatusKaryawan =
   | 'KONTRAK'
   | 'HARIAN LEPAS'
   | 'KEMITRAAN'
-  | 'MAGANG';
+  | 'MAGANG'
+  | 'PENSIUN'
+  | 'PHK'
+  | 'RESIGN';
 
 export const STATUS_KARYAWAN_OPTIONS: StatusKaryawan[] = [
   'Etika 05 Sby',
@@ -202,6 +205,24 @@ export const STATUS_KARYAWAN_OPTIONS: StatusKaryawan[] = [
   'HARIAN LEPAS',
   'KEMITRAAN',
   'MAGANG',
+  'PENSIUN',
+  'PHK',
+  'RESIGN',
+];
+
+export type ManpowerSite =
+  | 'Etika'
+  | 'Etika 03 (Malang)'
+  | 'Etika 05 (Japanan)'
+  | 'Etika 09 (Purwosari)'
+  | 'Etika 07 (Sby)';
+
+export const MANPOWER_SITE_OPTIONS: ManpowerSite[] = [
+  'Etika',
+  'Etika 03 (Malang)',
+  'Etika 05 (Japanan)',
+  'Etika 09 (Purwosari)',
+  'Etika 07 (Sby)',
 ];
 
 export type StatusKerjaKaryawan = 
@@ -229,7 +250,8 @@ export interface ManpowerData {
   nama: string;              // NAMA Karyawan
   jabatan: ManpowerJabatan | string; // JABATAN (Pilihan dropdown)
   noWa: string;              // NO WA (Digunakan sebagai Username login akun karyawan)
-  statusKaryawan: StatusKaryawan | string; // STATUS KARYAWAN (TETAP, KONTRAK, HARIAN LEPAS, KEMITRAAN, MAGANG)
+  statusKaryawan: StatusKaryawan | string; // STATUS KARYAWAN (TETAP, KONTRAK, HARIAN LEPAS, KEMITRAAN, MAGANG, PENSIUN, PHK, RESIGN)
+  site?: ManpowerSite | string; // SITE PENEMPATAN (Etika, Etika 03 (Malang), Etika 05 (Japanan), Etika 09 (Purwosari), Etika 07 (Sby))
   tglMasukKerja: string;     // TGL. MASUK KERJA (Opsional, format YYYY-MM-DD atau DD/MM/YYYY)
   keterangan: string;        // KETERANGAN (Opsional)
   // Catatan Presensi & Status Kerja (Tukar Jam Kerja, Dinas Luar, Cuti/Izin, Sakit, dsb.):

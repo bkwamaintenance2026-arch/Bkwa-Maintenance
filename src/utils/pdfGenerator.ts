@@ -4172,9 +4172,13 @@ export const generateManpowerListPDF = ({
   const kontrakHarianCount = metricSource.filter((m) =>
     ['KONTRAK', 'HARIAN LEPAS'].includes(String(m.statusKaryawan || ''))
   ).length;
-  const otherCount = metricSource.length - tetapCount - kontrakHarianCount;
+  const nonaktifCount = metricSource.filter((m) =>
+    ['PENSIUN', 'PHK', 'RESIGN'].includes(String(m.statusKaryawan || ''))
+  ).length;
+  const otherCount = metricSource.length - tetapCount - kontrakHarianCount - nonaktifCount;
 
-  const cardWidth = 62;
+  const cardWidth = 51;
+  const cardGap = 3.5;
   const cardHeight = 11;
   const startY = 33;
 
@@ -4183,10 +4187,11 @@ export const generateManpowerListPDF = ({
     { label: 'KARYAWAN TETAP', val: `${tetapCount} Orang`, color: [16, 185, 129] as [number, number, number] },
     { label: 'KONTRAK / HARIAN LEPAS', val: `${kontrakHarianCount} Orang`, color: [59, 130, 246] as [number, number, number] },
     { label: 'ETIKA 05 / MITRA / MAGANG', val: `${Math.max(0, otherCount)} Orang`, color: [217, 119, 6] as [number, number, number] },
+    { label: 'PENSIUN / PHK / RESIGN', val: `${nonaktifCount} Orang`, color: [225, 29, 72] as [number, number, number] },
   ];
 
   cards.forEach((c, idx) => {
-    const x = 14 + idx * (cardWidth + 3.8);
+    const x = 14 + idx * (cardWidth + cardGap);
     doc.setFillColor(248, 250, 252);
     doc.setDrawColor(226, 232, 240);
     doc.setLineWidth(0.3);
@@ -4210,6 +4215,7 @@ export const generateManpowerListPDF = ({
     m.jabatan || '-',
     m.noWa || '-',
     m.statusKaryawan || '-',
+    m.site || '-',
     m.tglMasukKerja || '-',
     m.keterangan || '-',
   ]);
@@ -4223,6 +4229,7 @@ export const generateManpowerListPDF = ({
       'Jabatan',
       'No. WhatsApp',
       'Status Karyawan',
+      'Site',
       'Tgl. Masuk Kerja',
       'Keterangan',
     ]],
@@ -4232,26 +4239,27 @@ export const generateManpowerListPDF = ({
       fillColor: [30, 41, 59],
       textColor: [255, 255, 255],
       fontStyle: 'bold',
-      fontSize: 7.5,
+      fontSize: 7,
       halign: 'center',
       valign: 'middle',
-      cellPadding: 2,
+      cellPadding: 1.8,
     },
     bodyStyles: {
-      fontSize: 7.5,
-      cellPadding: 2,
+      fontSize: 7,
+      cellPadding: 1.8,
       textColor: [30, 41, 59],
       valign: 'middle',
     },
     columnStyles: {
-      0: { halign: 'center', cellWidth: 10 },
-      1: { halign: 'center', fontStyle: 'bold', textColor: [180, 83, 9], cellWidth: 34 },
-      2: { fontStyle: 'bold', cellWidth: 50 },
-      3: { cellWidth: 36 },
-      4: { halign: 'center', cellWidth: 32 },
-      5: { halign: 'center', fontStyle: 'bold', cellWidth: 30 },
-      6: { halign: 'center', cellWidth: 26 },
-      7: { cellWidth: 51 },
+      0: { halign: 'center', cellWidth: 9 },
+      1: { halign: 'center', fontStyle: 'bold', textColor: [180, 83, 9], cellWidth: 30 },
+      2: { fontStyle: 'bold', cellWidth: 44 },
+      3: { cellWidth: 32 },
+      4: { halign: 'center', cellWidth: 28 },
+      5: { halign: 'center', fontStyle: 'bold', cellWidth: 28 },
+      6: { halign: 'center', cellWidth: 30 },
+      7: { halign: 'center', cellWidth: 24 },
+      8: { cellWidth: 44 },
     },
     alternateRowStyles: {
       fillColor: [248, 250, 252],
