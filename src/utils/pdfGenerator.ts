@@ -770,7 +770,8 @@ export const generateDetailHistoryPDF = (
   breakdowns: BreakdownRecord[],
   selectedUnit: string,
   currentUser: UserAccount,
-  signatories?: DailyReportSignatoryOptions
+  signatories?: DailyReportSignatoryOptions,
+  viewMode: 'CARDS' | 'TABLE' = 'CARDS'
 ): GeneratedPDFResult => {
   const doc = new jsPDF({
     orientation: 'landscape',
@@ -778,6 +779,8 @@ export const generateDetailHistoryPDF = (
     format: 'a4',
   });
 
+  const isTableMode = viewMode === 'TABLE';
+  const modeLabel = isTableMode ? 'Tabel Ringkas' : 'Kartu No MO (Rincian Harian)';
   const nowStr = new Date().toLocaleString('id-ID', { hour12: false });
   const exporterName = currentUser?.fullName || currentUser?.username || 'Staff Maintenance';
   const primaryColor: [number, number, number] = [180, 83, 9];
@@ -792,7 +795,12 @@ export const generateDetailHistoryPDF = (
 
     doc.setFontSize(9);
     doc.setTextColor(190, 18, 60);
-    doc.text('LAPORAN DETAIL KE: HEAD OFFICE', 283, 12, { align: 'right' });
+    doc.text(
+      isTableMode ? 'TABEL RINGKAS • HEAD OFFICE' : 'LAPORAN DETAIL KE: HEAD OFFICE',
+      283,
+      12,
+      { align: 'right' }
+    );
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(16);
@@ -801,13 +809,20 @@ export const generateDetailHistoryPDF = (
 
     doc.setFontSize(11);
     doc.setTextColor(...darkTextColor);
-    doc.text('LAPORAN DETAIL RIWAYAT KERUSAKAN & PERBAIKAN ALAT BERAT', 148.5, 23.5, { align: 'center' });
+    doc.text(
+      isTableMode
+        ? 'RINGKASAN RIWAYAT BREAKDOWN & SPARE PART TERPASANG'
+        : 'LAPORAN DETAIL RIWAYAT KERUSAKAN & PERBAIKAN ALAT BERAT',
+      148.5,
+      23.5,
+      { align: 'center' }
+    );
 
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(8);
     doc.setTextColor(...grayTextColor);
     doc.text(
-      `Unit Filter: ${selectedUnit || 'Semua Unit'}   |   Total Kasus MO: ${breakdowns.length}   |   Waktu Cetak: ${nowStr}   |   Oleh: ${exporterName}`,
+      `Mode: ${modeLabel}   |   Unit Filter: ${selectedUnit || 'Semua Unit'}   |   Total Kasus MO: ${breakdowns.length}   |   Waktu Cetak: ${nowStr}   |   Oleh: ${exporterName}`,
       148.5,
       28,
       { align: 'center' }
@@ -828,6 +843,132 @@ export const generateDetailHistoryPDF = (
     doc.setTextColor(...grayTextColor);
     doc.text('Tidak ada data riwayat kerusakan untuk kriteria filter yang dipilih.', 148.5, 45, { align: 'center' });
     currentY = 55;
+  } else if (isTableMode) {
+    // MODE TABEL RINGKAS: 1 tabel rapi mengikuti tampilan on-screen "Tabel Ringkas"
+    const summaryRows = breakdowns.map((b, idx) => {
+      const moNum = b.noMaintenanceOrder || b.noNotifikasi || '-';
+      const notifInfo = b.noNotifikasi && b.noNotifikasi !== moNum ? `\nNotif: ${b.noNotifikasi}` : '';
+      const unitInfo = `${b.noUnit || '-'}\n${b.namaAlat || b.noLama || '-'}${b.jenis ? ` (${b.jenis})` : ''}`;
+      const dateLoc = `${b.tanggal || b.startJob || '-'}\n${b.lokasi || '-'}`;
+
+      const updates = b.riwayatUpdate && b.riwayatUpdate.length > 0 ? b.riwayatUpdate : [];
+      const latestUpdate = updates.length > 0 ? updates[updates.length - 1] : null;
+
+      const problemText = latestUpdate?.detailPekerjaan || latestUpdate?.detailKerusakan || b.detailProblem || b.detailKerusakan || '-';
+      const compProblem = `[${b.component || '-'}]\n${problemText}`;
+
+      const statusText = (latestUpdate?.statusUnit || b.statusUnit || 'BREAKDOWN').toUpperCase().trim();
+      const progressText = latestUpdate?.progress || b.progress || '';
+      const statusCell = progressText ? `${statusText}\n(${progressText})` : statusText;
+
+      const allParts: BreakdownPartJasaItem[] = [];
+      const seenKey = new Set<string>();
+      const addParts = (items?: BreakdownPartJasaItem[]) => {
+        if (!items || !Array.isArray(items)) return;
+        items.forEach((p) => {
+          const key = `${p.jenis}-${p.partNumber || ''}-${p.namaPart || ''}`;
+          if (!seenKey.has(key)) {
+            seenKey.add(key);
+            allParts.push(p);
+          }
+        });
+      };
+      addParts(b.partsJasa);
+      b.riwayatUpdate?.forEach((u) => addParts(u.partsJasa));
+
+      const partsText = allParts.length > 0
+        ? allParts
+            .map((p) => `• [${p.jenis || 'Part'}] ${p.namaPart || '-'}${p.partNumber ? ` (${p.partNumber})` : ''} — ${p.qty ?? 1} ${p.satuan || 'Pcs'}`)
+            .join('\n')
+        : 'Tidak ada part/jasa';
+
+      const pics =
+        (latestUpdate ? [latestUpdate.pic1, latestUpdate.pic2, latestUpdate.pic3].filter(Boolean).join(', ') : '') ||
+        [b.pic1, b.pic2, b.pic3].filter(Boolean).join(', ') ||
+        b.pelapor ||
+        '-';
+
+      return [
+        (idx + 1).toString(),
+        `${moNum}${notifInfo}`,
+        unitInfo,
+        dateLoc,
+        compProblem,
+        statusCell,
+        partsText,
+        pics,
+      ];
+    });
+
+    autoTable(doc, {
+      startY: currentY,
+      head: [[
+        'No',
+        'Reff No. MO',
+        'Unit & Alat',
+        'Tanggal & Lokasi',
+        'Komponen & Problem / Tindakan',
+        'Status Unit',
+        'Part yang Pernah Diganti',
+        'PIC Teknisi',
+      ]],
+      body: summaryRows,
+      theme: 'grid',
+      headStyles: {
+        fillColor: [30, 41, 59],
+        textColor: [255, 255, 255],
+        fontSize: 7.2,
+        fontStyle: 'bold',
+        halign: 'center',
+        valign: 'middle',
+        cellPadding: 2,
+      },
+      styles: {
+        fontSize: 6.7,
+        cellPadding: 1.8,
+        textColor: [30, 41, 59],
+        lineColor: [203, 213, 225],
+        lineWidth: 0.2,
+        valign: 'top',
+        overflow: 'linebreak',
+      },
+      alternateRowStyles: {
+        fillColor: [248, 250, 252],
+      },
+      columnStyles: {
+        0: { cellWidth: 8, halign: 'center' },
+        1: { cellWidth: 26, fontStyle: 'bold', textColor: [180, 83, 9] },
+        2: { cellWidth: 34, fontStyle: 'bold' },
+        3: { cellWidth: 28 },
+        4: { cellWidth: 56 },
+        5: { cellWidth: 24, halign: 'center', fontStyle: 'bold' },
+        6: { cellWidth: 58 },
+        7: { cellWidth: 35 },
+      },
+      didParseCell: (data) => {
+        if (data.section === 'body' && data.column.index === 5) {
+          const val = String(data.cell.raw || '').toUpperCase();
+          if (val.includes('READY')) {
+            data.cell.styles.textColor = [22, 101, 52];
+          } else if (val.includes('LIMIT')) {
+            data.cell.styles.textColor = [180, 83, 9];
+          } else if (val.includes('PLANNING')) {
+            data.cell.styles.textColor = [67, 56, 202];
+          } else {
+            data.cell.styles.textColor = [190, 18, 60];
+          }
+        }
+      },
+      didDrawPage: (data) => {
+        if (data.pageNumber > 1) {
+          renderHeader();
+        }
+      },
+      margin: { top: 34, left: 14, right: 14, bottom: 16 },
+    });
+
+    // @ts-ignore
+    currentY = doc.lastAutoTable.finalY + 6;
   } else {
     breakdowns.forEach((b) => {
       const moNum = b.noMaintenanceOrder || b.noNotifikasi || '-';
@@ -1143,7 +1284,7 @@ export const generateDetailHistoryPDF = (
     doc.setFontSize(7);
     doc.setTextColor(...grayTextColor);
     doc.text(
-      `PT BATU KALI WELANG AMPUH • Laporan Detail Riwayat Breakdown • Halaman ${i} dari ${totalPages}`,
+      `PT BATU KALI WELANG AMPUH • ${isTableMode ? 'Tabel Ringkas Riwayat Breakdown' : 'Laporan Detail Riwayat Breakdown'} • Halaman ${i} dari ${totalPages}`,
       148.5,
       203,
       { align: 'center' }
@@ -1152,7 +1293,8 @@ export const generateDetailHistoryPDF = (
 
   // Generate blob URL & filename
   const cleanUnit = (selectedUnit || 'Semua_Unit').replace(/[^a-zA-Z0-9_-]/g, '_');
-  const filename = `Laporan_Detail_Breakdown_PT_BATU_KALI_WELANG_AMPUH_${cleanUnit}_${new Date().toISOString().split('T')[0]}.pdf`;
+  const modeSlug = isTableMode ? 'Tabel_Ringkas' : 'Kartu_No_MO';
+  const filename = `Laporan_${modeSlug}_Breakdown_PT_BATU_KALI_WELANG_AMPUH_${cleanUnit}_${new Date().toISOString().split('T')[0]}.pdf`;
   const blob = doc.output('blob');
   const blobUrl = URL.createObjectURL(blob);
   const download = () => doc.save(filename);
@@ -1167,9 +1309,10 @@ export const exportDetailHistoryToPDF = (
   breakdowns: BreakdownRecord[],
   selectedUnit: string,
   currentUser: UserAccount,
-  signatories?: DailyReportSignatoryOptions
+  signatories?: DailyReportSignatoryOptions,
+  viewMode: 'CARDS' | 'TABLE' = 'CARDS'
 ): GeneratedPDFResult => {
-  const result = generateDetailHistoryPDF(breakdowns, selectedUnit, currentUser, signatories);
+  const result = generateDetailHistoryPDF(breakdowns, selectedUnit, currentUser, signatories, viewMode);
   result.download();
   return result;
 };

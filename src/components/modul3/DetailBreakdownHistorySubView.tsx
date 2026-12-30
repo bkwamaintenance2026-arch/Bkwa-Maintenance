@@ -619,7 +619,7 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
 
   // Ekspor ke CSV
   const handleExportCSV = () => {
-    if (filteredBreakdowns.length === 0) return;
+    if (displayedBreakdowns.length === 0) return;
 
     const headers = [
       'No. Maintenance Order',
@@ -638,7 +638,7 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
       'Part & Jasa Diganti',
     ];
 
-    const rows = filteredBreakdowns.map((b) => {
+    const rows = displayedBreakdowns.map((b) => {
       const parts = extractAllPartsFromRecord(b);
       const partsStr = parts.length > 0
         ? parts.map((p) => `[${p.jenis}] ${p.namaPart} (PN: ${p.partNumber || '-'}) ${p.qty} ${p.satuan}`).join('; ')
@@ -670,7 +670,7 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
 
     const csvContent = '\uFEFF' + [
       `"PT BATU KALI WELANG AMPUH - LAPORAN DETAIL RIWAYAT BREAKDOWN"`,
-      `"Unit: ${selectedUnit || 'Semua Unit'} | Status Aset: ${assetStatusFilter === 'ALL' ? 'Semua' : assetStatusFilter} | Tanggal Cetak: ${new Date().toLocaleDateString('id-ID')} | Total Kasus: ${filteredBreakdowns.length}"`,
+      `"Unit: ${selectedUnit || 'Semua Unit'} | Status Aset: ${assetStatusFilter === 'ALL' ? 'Semua' : assetStatusFilter} | Tanggal Cetak: ${new Date().toLocaleDateString('id-ID')} | Total Kasus: ${displayedBreakdowns.length}"`,
       '',
       headers.join(','), 
       ...rows.map((e) => e.join(','))
@@ -783,11 +783,11 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
   const [previewPdfUrl, setPreviewPdfUrl] = useState<string | null>(null);
   const [previewFilename, setPreviewFilename] = useState<string>('');
 
-  // Handler Pratinjau PDF Sebelum Download / Print
+  // Handler Pratinjau PDF Sebelum Download / Print (mengikuti mode tampilan & hasil sort/filter cepat)
   const handlePreviewPDF = () => {
-    if (!canPrintPreview || filteredBreakdowns.length === 0) return;
+    if (!canPrintPreview || displayedBreakdowns.length === 0) return;
     try {
-      const result = generateDetailHistoryPDF(filteredBreakdowns, selectedUnit, currentUser, signatories);
+      const result = generateDetailHistoryPDF(displayedBreakdowns, selectedUnit, currentUser, signatories, viewMode);
       setPreviewPdfUrl(result.blobUrl);
       setPreviewFilename(result.filename);
       setShowPdfPreview(true);
@@ -797,11 +797,11 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
     }
   };
 
-  // Handler Pratinjau PDF Khusus 1 No MO Saja
+  // Handler Pratinjau PDF Khusus 1 No MO Saja (selalu format detail Kartu No MO)
   const handlePreviewSingleMO = (b: BreakdownRecord) => {
     if (!canPrintPreview) return;
     try {
-      const result = generateDetailHistoryPDF([b], b.noUnit, currentUser, signatories);
+      const result = generateDetailHistoryPDF([b], b.noUnit, currentUser, signatories, 'CARDS');
       setPreviewPdfUrl(result.blobUrl);
       setPreviewFilename(result.filename);
       setShowPdfPreview(true);
@@ -897,11 +897,11 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
     }
   };
 
-  // Ekspor ke PDF
+  // Ekspor ke PDF (mengikuti mode tampilan aktif: Kartu No MO vs Tabel Ringkas)
   const handleExportPDF = () => {
-    if (filteredBreakdowns.length === 0) return;
+    if (displayedBreakdowns.length === 0) return;
     try {
-      exportDetailHistoryToPDF(filteredBreakdowns, selectedUnit, currentUser, signatories);
+      exportDetailHistoryToPDF(displayedBreakdowns, selectedUnit, currentUser, signatories, viewMode);
     } catch (e) {
       console.error('Error generating Detail Breakdown PDF with jsPDF', e);
       window.print();
@@ -941,12 +941,12 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                   id="btn-preview-pdf-detail-breakdown"
                   type="button"
                   onClick={handlePreviewPDF}
-                  disabled={filteredBreakdowns.length === 0}
+                  disabled={displayedBreakdowns.length === 0}
                   className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 text-xs font-mono font-bold transition shadow disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer active:scale-95"
-                  title="Buka Pratinjau (Preview) PDF untuk cek riwayat breakdown"
+                  title={`Pratinjau PDF mengikuti mode tampilan aktif: ${viewMode === 'TABLE' ? 'Tabel Ringkas' : 'Kartu No MO'}`}
                 >
                   <Eye className="w-4 h-4 text-amber-400" />
-                  <span>Pratinjau PDF (Preview)</span>
+                  <span>Pratinjau PDF ({viewMode === 'TABLE' ? 'Tabel Ringkas' : 'Kartu No MO'})</span>
                 </button>
               )}
 
@@ -955,17 +955,17 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                   <button
                     type="button"
                     onClick={handleExportPDF}
-                    disabled={filteredBreakdowns.length === 0}
+                    disabled={displayedBreakdowns.length === 0}
                     className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-mono font-bold transition shadow-lg shadow-rose-600/20 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer active:scale-95"
-                    title="Download Laporan Detail Riwayat Breakdown ke Format PDF Resmi"
+                    title={`Download Laporan PDF mengikuti mode tampilan aktif: ${viewMode === 'TABLE' ? 'Tabel Ringkas' : 'Kartu No MO'}`}
                   >
                     <FileText className="w-4 h-4 text-white" />
-                    <span>Export PDF (Head Office)</span>
+                    <span>Export PDF ({viewMode === 'TABLE' ? 'Tabel Ringkas' : 'Kartu No MO'})</span>
                   </button>
                   <button
                     type="button"
                     onClick={handleExportCSV}
-                    disabled={filteredBreakdowns.length === 0}
+                    disabled={displayedBreakdowns.length === 0}
                     className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-stone-800 hover:bg-stone-700 text-stone-200 border border-stone-700 text-xs font-mono font-bold transition disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
                     title="Download Data ke Format CSV Excel"
                   >
@@ -3041,8 +3041,8 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
       <PdfPreviewModal
         isOpen={showPdfPreview}
         onClose={() => setShowPdfPreview(false)}
-        title="PRATINJAU PDF - RIWAYAT & DETAIL BREAKDOWN UNIT"
-        subtitle={`PT BATU KALI WELANG AMPUH • Unit ${selectedUnit || 'Semua Unit'}`}
+        title={`PRATINJAU PDF - ${viewMode === 'TABLE' ? 'TABEL RINGKAS RIWAYAT BREAKDOWN' : 'KARTU NO MO & DETAIL BREAKDOWN'}`}
+        subtitle={`PT BATU KALI WELANG AMPUH • Unit ${selectedUnit || 'Semua Unit'} • Mode: ${viewMode === 'TABLE' ? 'Tabel Ringkas' : 'Kartu No MO'}`}
         pdfBlobUrl={previewPdfUrl}
         filename={previewFilename}
         onDownload={canExport ? handleExportPDF : undefined}
