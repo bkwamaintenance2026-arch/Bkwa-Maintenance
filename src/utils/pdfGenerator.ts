@@ -762,6 +762,12 @@ export const exportDailyBreakdownToPDF = (options: {
   return result;
 };
 
+const normalizeUnitCode = (value?: string | null): string =>
+  String(value || '')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, ' ');
+
 /**
  * Utility untuk men-generate Dokumen Laporan Detail Riwayat Breakdown ke PDF
  * Mengembalikan GeneratedPDFResult untuk Preview maupun Download.
@@ -771,13 +777,30 @@ export const generateDetailHistoryPDF = (
   selectedUnit: string,
   currentUser: UserAccount,
   signatories?: DailyReportSignatoryOptions,
-  viewMode: 'CARDS' | 'TABLE' = 'CARDS'
+  viewMode: 'CARDS' | 'TABLE' = 'CARDS',
+  filterSummary?: string
 ): GeneratedPDFResult => {
   const doc = new jsPDF({
     orientation: 'landscape',
     unit: 'mm',
     format: 'a4',
   });
+
+  // Pengaman ganda: jika unit tertentu diminta, pastikan pencocokan nomor unit bersifat eksak
+  const normalizedTargetUnit = normalizeUnitCode(selectedUnit);
+  const effectiveBreakdowns = normalizedTargetUnit
+    ? breakdowns.filter((b) => normalizeUnitCode(b.noUnit) === normalizedTargetUnit)
+    : breakdowns;
+
+  const uniqueUnits = Array.from(
+    new Set(effectiveBreakdowns.map((b) => normalizeUnitCode(b.noUnit)).filter(Boolean))
+  );
+  const singleUnitLabel = normalizedTargetUnit
+    ? selectedUnit.trim().toUpperCase().replace(/\s+/g, ' ')
+    : uniqueUnits.length === 1
+      ? uniqueUnits[0]
+      : '';
+  const displayUnitScope = singleUnitLabel || 'Semua Unit';
 
   const isTableMode = viewMode === 'TABLE';
   const modeLabel = isTableMode ? 'Tabel Ringkas' : 'Kartu No MO (Rincian Harian)';
@@ -787,65 +810,118 @@ export const generateDetailHistoryPDF = (
   const darkTextColor: [number, number, number] = [30, 41, 59];
   const grayTextColor: [number, number, number] = [100, 116, 139];
 
+  const mainTitle = isTableMode
+    ? singleUnitLabel
+      ? `TABEL RINGKAS RIWAYAT BREAKDOWN — UNIT ${singleUnitLabel}`
+      : 'TABEL RINGKAS RIWAYAT BREAKDOWN & SPARE PART TERPASANG'
+    : singleUnitLabel
+      ? `KARTU NO MO & DETAIL RIWAYAT BREAKDOWN — UNIT ${singleUnitLabel}`
+      : 'KARTU NO MO & DETAIL RIWAYAT BREAKDOWN ALAT BERAT';
+
+  const safeFilterText = (filterSummary || 'Sesuai filter aktif pada layar').trim();
+  const displayFilterText = safeFilterText.length > 150 ? `${safeFilterText.slice(0, 147)}...` : safeFilterText;
+
   const renderHeader = () => {
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(10);
     doc.setTextColor(...grayTextColor);
-    doc.text('DIVISI MAINTENANCE & ALAT BERAT • QUARRY PURWOSARI', 14, 12);
+    doc.text('DIVISI MAINTENANCE & ALAT BERAT • QUARRY PURWOSARI', 14, 11.5);
 
-    doc.setFontSize(9);
+    doc.setFontSize(8.5);
     doc.setTextColor(190, 18, 60);
     doc.text(
-      isTableMode ? 'TABEL RINGKAS • HEAD OFFICE' : 'LAPORAN DETAIL KE: HEAD OFFICE',
+      isTableMode ? 'MODE: TABEL RINGKAS' : 'MODE: KARTU NO MO',
       283,
-      12,
+      11.5,
       { align: 'right' }
     );
 
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(16);
+    doc.setFontSize(15.5);
     doc.setTextColor(...primaryColor);
-    doc.text('PT BATU KALI WELANG AMPUH', 148.5, 18, { align: 'center' });
+    doc.text('PT BATU KALI WELANG AMPUH', 148.5, 17.2, { align: 'center' });
 
-    doc.setFontSize(11);
+    doc.setFontSize(10.5);
     doc.setTextColor(...darkTextColor);
-    doc.text(
-      isTableMode
-        ? 'RINGKASAN RIWAYAT BREAKDOWN & SPARE PART TERPASANG'
-        : 'LAPORAN DETAIL RIWAYAT KERUSAKAN & PERBAIKAN ALAT BERAT',
-      148.5,
-      23.5,
-      { align: 'center' }
-    );
+    doc.text(mainTitle, 148.5, 22.5, { align: 'center' });
 
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
+    doc.setFontSize(7.6);
     doc.setTextColor(...grayTextColor);
     doc.text(
-      `Mode: ${modeLabel}   |   Unit Filter: ${selectedUnit || 'Semua Unit'}   |   Total Kasus MO: ${breakdowns.length}   |   Waktu Cetak: ${nowStr}   |   Oleh: ${exporterName}`,
+      `Mode: ${modeLabel}   |   Unit: ${displayUnitScope}   |   Total Kasus MO: ${effectiveBreakdowns.length}   |   Waktu Cetak: ${nowStr}   |   Oleh: ${exporterName}`,
       148.5,
-      28,
+      26.8,
       { align: 'center' }
     );
+
+    doc.setFontSize(7);
+    doc.setTextColor(71, 85, 105);
+    doc.text(`Filter Aktif: ${displayFilterText}`, 148.5, 30.3, { align: 'center' });
 
     doc.setDrawColor(203, 213, 225);
     doc.setLineWidth(0.6);
-    doc.line(14, 30.5, 283, 30.5);
+    doc.line(14, 32.3, 283, 32.3);
   };
 
   renderHeader();
 
-  let currentY = 34;
+  let currentY = 35.5;
 
-  if (breakdowns.length === 0) {
+  if (effectiveBreakdowns.length === 0) {
     doc.setFont('helvetica', 'italic');
     doc.setFontSize(9);
     doc.setTextColor(...grayTextColor);
-    doc.text('Tidak ada data riwayat kerusakan untuk kriteria filter yang dipilih.', 148.5, 45, { align: 'center' });
-    currentY = 55;
-  } else if (isTableMode) {
+    doc.text(
+      singleUnitLabel
+        ? `Tidak ada data riwayat perbaikan untuk unit ${singleUnitLabel} pada filter aktif yang dipilih.`
+        : 'Tidak ada data riwayat kerusakan untuk kriteria filter yang dipilih.',
+      148.5,
+      48,
+      { align: 'center' }
+    );
+    currentY = 58;
+  } else {
+    // Tampilkan banner ringkasan armada bila hanya 1 unit yang dicetak
+    if (singleUnitLabel) {
+      let totalPartsCount = 0;
+      effectiveBreakdowns.forEach((b) => {
+        (b.partsJasa || []).forEach((p) => { totalPartsCount += Number(p.qty) || 1; });
+        (b.riwayatUpdate || []).forEach((u) => {
+          (u.partsJasa || []).forEach((p) => { totalPartsCount += Number(p.qty) || 1; });
+        });
+      });
+      const firstUnit = effectiveBreakdowns[0];
+      const alatLabel = firstUnit?.namaAlat || firstUnit?.noLama || '-';
+      const jenisLabel = firstUnit?.jenis || '-';
+
+      doc.setFillColor(241, 245, 249);
+      doc.setDrawColor(203, 213, 225);
+      doc.setLineWidth(0.3);
+      doc.roundedRect(14, currentY, 269, 9.5, 2, 2, 'FD');
+
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(7.8);
+      doc.setTextColor(...primaryColor);
+      doc.text('RINGKASAN UNIT:', 18, currentY + 6.2);
+
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(...darkTextColor);
+      doc.text('No. Unit:', 48, currentY + 6.2);
+      doc.setFont('helvetica', 'bold');
+      doc.text(`${singleUnitLabel} (${alatLabel})`, 62, currentY + 6.2);
+
+      doc.setFont('helvetica', 'normal');
+      doc.text(`Jenis: ${jenisLabel}`, 132, currentY + 6.2);
+      doc.text(`Total Kasus MO: ${effectiveBreakdowns.length}`, 182, currentY + 6.2);
+      doc.text(`Total Part/Jasa: ${totalPartsCount} Item`, 230, currentY + 6.2);
+
+      currentY += 12.5;
+    }
+
+    if (isTableMode) {
     // MODE TABEL RINGKAS: 1 tabel rapi mengikuti tampilan on-screen "Tabel Ringkas"
-    const summaryRows = breakdowns.map((b, idx) => {
+    const summaryRows = effectiveBreakdowns.map((b, idx) => {
       const moNum = b.noMaintenanceOrder || b.noNotifikasi || '-';
       const notifInfo = b.noNotifikasi && b.noNotifikasi !== moNum ? `\nNotif: ${b.noNotifikasi}` : '';
       const unitInfo = `${b.noUnit || '-'}\n${b.namaAlat || b.noLama || '-'}${b.jenis ? ` (${b.jenis})` : ''}`;
@@ -964,13 +1040,13 @@ export const generateDetailHistoryPDF = (
           renderHeader();
         }
       },
-      margin: { top: 34, left: 14, right: 14, bottom: 16 },
+      margin: { top: 36, left: 14, right: 14, bottom: 16 },
     });
 
     // @ts-ignore
     currentY = doc.lastAutoTable.finalY + 6;
   } else {
-    breakdowns.forEach((b) => {
+    effectiveBreakdowns.forEach((b) => {
       const moNum = b.noMaintenanceOrder || b.noNotifikasi || '-';
       const notifNum = b.noNotifikasi || '-';
 
@@ -978,7 +1054,7 @@ export const generateDetailHistoryPDF = (
       if (currentY > 155) {
         doc.addPage();
         renderHeader();
-        currentY = 34;
+        currentY = 35.5;
       }
 
       // KARTU HEADER BOX
@@ -1145,7 +1221,7 @@ export const generateDetailHistoryPDF = (
         if (currentY > 175) {
           doc.addPage();
           renderHeader();
-          currentY = 34;
+          currentY = 35.5;
         }
 
         const partRows = allParts.map((p, pIdx) => [
@@ -1206,6 +1282,7 @@ export const generateDetailHistoryPDF = (
         currentY += 4;
       }
     });
+    }
   }
 
   // @ts-ignore
@@ -1284,7 +1361,7 @@ export const generateDetailHistoryPDF = (
     doc.setFontSize(7);
     doc.setTextColor(...grayTextColor);
     doc.text(
-      `PT BATU KALI WELANG AMPUH • ${isTableMode ? 'Tabel Ringkas Riwayat Breakdown' : 'Laporan Detail Riwayat Breakdown'} • Halaman ${i} dari ${totalPages}`,
+      `PT BATU KALI WELANG AMPUH • ${singleUnitLabel ? `Unit ${singleUnitLabel} • ` : ''}${isTableMode ? 'Tabel Ringkas' : 'Kartu No MO'} • Halaman ${i} dari ${totalPages}`,
       148.5,
       203,
       { align: 'center' }
@@ -1292,7 +1369,7 @@ export const generateDetailHistoryPDF = (
   }
 
   // Generate blob URL & filename
-  const cleanUnit = (selectedUnit || 'Semua_Unit').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const cleanUnit = displayUnitScope.replace(/[^a-zA-Z0-9_-]/g, '_');
   const modeSlug = isTableMode ? 'Tabel_Ringkas' : 'Kartu_No_MO';
   const filename = `Laporan_${modeSlug}_Breakdown_PT_BATU_KALI_WELANG_AMPUH_${cleanUnit}_${new Date().toISOString().split('T')[0]}.pdf`;
   const blob = doc.output('blob');
@@ -1310,437 +1387,40 @@ export const exportDetailHistoryToPDF = (
   selectedUnit: string,
   currentUser: UserAccount,
   signatories?: DailyReportSignatoryOptions,
-  viewMode: 'CARDS' | 'TABLE' = 'CARDS'
+  viewMode: 'CARDS' | 'TABLE' = 'CARDS',
+  filterSummary?: string
 ): GeneratedPDFResult => {
-  const result = generateDetailHistoryPDF(breakdowns, selectedUnit, currentUser, signatories, viewMode);
+  const result = generateDetailHistoryPDF(breakdowns, selectedUnit, currentUser, signatories, viewMode, filterSummary);
   result.download();
   return result;
 };
 
 /**
  * Utility untuk men-generate Dokumen Rangkuman Riwayat Unit Terpadu (Print Unit)
- * Memuat seluruh nomor Maintenance Order (MO) dan rincian update pekerjaan harian unit tersebut.
+ * Disatukan dengan generator utama agar pencocokan nomor unit selalu eksak
+ * dan format cetak selalu mengikuti viewMode aktif (Kartu No MO / Tabel Ringkas).
  */
 export const generateUnitHistorySummaryPDF = (
   unitBreakdowns: BreakdownRecord[],
   selectedUnit: string,
   currentUser: UserAccount,
-  signatories?: DailyReportSignatoryOptions
+  signatories?: DailyReportSignatoryOptions,
+  viewMode: 'CARDS' | 'TABLE' = 'CARDS',
+  filterSummary?: string
 ): GeneratedPDFResult => {
-  const doc = new jsPDF({
-    orientation: 'landscape',
-    unit: 'mm',
-    format: 'a4',
-  });
+  const normalizedTargetUnit = normalizeUnitCode(selectedUnit);
+  const exactUnitBreakdowns = normalizedTargetUnit
+    ? unitBreakdowns.filter((b) => normalizeUnitCode(b.noUnit) === normalizedTargetUnit)
+    : unitBreakdowns;
 
-  const nowStr = new Date().toLocaleString('id-ID', { hour12: false });
-  const exporterName = currentUser?.fullName || currentUser?.username || 'Staff Maintenance';
-  const primaryColor: [number, number, number] = [180, 83, 9];
-  const darkTextColor: [number, number, number] = [30, 41, 59];
-  const grayTextColor: [number, number, number] = [100, 116, 139];
-
-  // Hitung total part
-  let totalPartsCount = 0;
-  unitBreakdowns.forEach(b => {
-    (b.partsJasa || []).forEach(p => { totalPartsCount += Number(p.qty) || 1; });
-    (b.riwayatUpdate || []).forEach(u => {
-      (u.partsJasa || []).forEach(p => { totalPartsCount += Number(p.qty) || 1; });
-    });
-  });
-
-  const firstUnit = unitBreakdowns[0];
-  const unitLabel = selectedUnit || firstUnit?.noUnit || 'Semua Unit';
-  const alatLabel = firstUnit?.namaAlat || firstUnit?.noLama || '-';
-  const jenisLabel = firstUnit?.jenis || '-';
-
-  const renderHeader = () => {
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(10);
-    doc.setTextColor(...grayTextColor);
-    doc.text('DIVISI MAINTENANCE & ALAT BERAT • QUARRY PURWOSARI', 14, 12);
-
-    doc.setFontSize(9);
-    doc.setTextColor(190, 18, 60);
-    doc.text('DOKUMEN HISTORIS RESMI ARMADA', 283, 12, { align: 'right' });
-
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(16);
-    doc.setTextColor(...primaryColor);
-    doc.text('PT BATU KALI WELANG AMPUH', 148.5, 18, { align: 'center' });
-
-    doc.setFontSize(11);
-    doc.setTextColor(...darkTextColor);
-    doc.text(`BUKU RIWAYAT PERAWATAN & PERBAIKAN UNIT: ${unitLabel.toUpperCase()}`, 148.5, 23.5, { align: 'center' });
-
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(8);
-    doc.setTextColor(...grayTextColor);
-    doc.text(
-      `Nama Alat: ${alatLabel}   |   Jenis: ${jenisLabel}   |   Total Kasus MO: ${unitBreakdowns.length}   |   Waktu Cetak: ${nowStr}   |   Oleh: ${exporterName}`,
-      148.5,
-      28,
-      { align: 'center' }
-    );
-
-    doc.setDrawColor(203, 213, 225);
-    doc.setLineWidth(0.6);
-    doc.line(14, 30.5, 283, 30.5);
-  };
-
-  renderHeader();
-
-  let currentY = 34;
-
-  if (unitBreakdowns.length === 0) {
-    doc.setFont('helvetica', 'italic');
-    doc.setFontSize(9);
-    doc.setTextColor(...grayTextColor);
-    doc.text(`Tidak ada riwayat perbaikan yang tercatat untuk unit ${unitLabel}.`, 148.5, 45, { align: 'center' });
-    currentY = 55;
-  } else {
-    // Ringkasan Unit Banner
-    doc.setFillColor(241, 245, 249);
-    doc.setDrawColor(203, 213, 225);
-    doc.setLineWidth(0.3);
-    doc.roundedRect(14, currentY, 269, 10, 2, 2, 'FD');
-
-    doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8);
-    doc.setTextColor(...primaryColor);
-    doc.text(`RINGKASAN ARMADA:`, 18, currentY + 6.5);
-
-    doc.setFont('helvetica', 'normal');
-    doc.setTextColor(...darkTextColor);
-    doc.text(`No. Unit: `, 52, currentY + 6.5);
-    doc.setFont('helvetica', 'bold');
-    doc.text(`${unitLabel} (${alatLabel})`, 67, currentY + 6.5);
-
-    doc.setFont('helvetica', 'normal');
-    doc.text(`Jenis Alat: ${jenisLabel}`, 130, currentY + 6.5);
-    doc.text(`Total Kejadian Breakdown: ${unitBreakdowns.length} Kali`, 180, currentY + 6.5);
-    doc.text(`Total Part Terganti: ${totalPartsCount} Item`, 235, currentY + 6.5);
-
-    currentY += 14;
-
-    unitBreakdowns.forEach((b) => {
-      const moNum = b.noMaintenanceOrder || b.noNotifikasi || '-';
-      const notifNum = b.noNotifikasi || '-';
-
-      if (currentY > 155) {
-        doc.addPage();
-        renderHeader();
-        currentY = 34;
-      }
-
-      // KARTU MO BANNER
-      doc.setFillColor(248, 250, 252);
-      doc.setDrawColor(203, 213, 225);
-      doc.setLineWidth(0.3);
-      doc.roundedRect(14, currentY, 269, 15, 2, 2, 'FD');
-
-      const updates = (b.riwayatUpdate && b.riwayatUpdate.length > 0)
-        ? b.riwayatUpdate
-        : [{
-            id: 'init',
-            tanggal: b.tanggal || '-',
-            startJob: b.jamStart || b.startJob || '-',
-            finishJob: b.jamFinish || (b as any).finishJob || '-',
-            jamPekerjaan: b.jamBreakdown || '-',
-            detailPekerjaan: b.detailKerusakan || b.detailProblem || 'Laporan breakdown awal',
-            detailKerusakan: b.detailKerusakan || b.detailProblem || 'Laporan breakdown awal',
-            progress: b.progress || 'On Progress',
-            statusUnit: b.statusUnit || 'BREAKDOWN',
-            pic1: b.pic1,
-            pic2: b.pic2,
-            pic3: b.pic3,
-            remark: b.remark || '-'
-          }];
-
-      const latestUpdate = updates[updates.length - 1];
-      const displayDate = latestUpdate?.tanggal || b.tanggal || '-';
-      const displayJam = (latestUpdate?.startJob || latestUpdate?.finishJob)
-        ? `${latestUpdate.startJob || '-'} s/d ${latestUpdate.finishJob || 'Proses'}`
-        : (latestUpdate?.jamPekerjaan || (b.jamBreakdown ? `Jam ${b.jamBreakdown}` : '-'));
-      const displayStatus = latestUpdate?.statusUnit || b.statusUnit || 'BREAKDOWN';
-      const displayProgress = latestUpdate?.progress || b.progress || 'On Progress';
-      const displayPics = [latestUpdate?.pic1, latestUpdate?.pic2, latestUpdate?.pic3].filter(Boolean).join(', ') || '-';
-      const displayPekerjaan = latestUpdate?.detailPekerjaan || latestUpdate?.detailKerusakan || b.detailKerusakan || b.detailProblem || '-';
-
-      doc.setFont('helvetica', 'bold');
-      doc.setFontSize(9);
-      doc.setTextColor(...primaryColor);
-      doc.text(`[REFF NO. MO: ${moNum}]`, 18, currentY + 5.5);
-
-      doc.setFont('helvetica', 'normal');
-      doc.setFontSize(8);
-      doc.setTextColor(...darkTextColor);
-      doc.text(`Notifikasi: ${notifNum}`, 72, currentY + 5.5);
-      doc.text(`Tgl Mulai BD: ${b.tanggal || '-'} (Jam ${b.jamBreakdown || '-'})`, 112, currentY + 5.5);
-      doc.text(`Update Terakhir: ${displayDate} (${displayJam})`, 190, currentY + 5.5);
-
-      doc.setFont('helvetica', 'bold');
-      doc.text(`Komponen: `, 18, currentY + 11.5);
-      doc.setFont('helvetica', 'normal');
-      doc.text(`${b.component || '-'} [${b.breakdownType || 'UNSCHEDULE'}]`, 36, currentY + 11.5);
-
-      doc.setFont('helvetica', 'bold');
-      doc.text(`Status: `, 82, currentY + 11.5);
-      const isReady = (displayStatus || '').toUpperCase().trim() === 'READY';
-      doc.setTextColor(isReady ? 22 : 190, isReady ? 101 : 18, isReady ? 52 : 60);
-      doc.text(`${displayStatus} (${displayProgress})`, 94, currentY + 11.5);
-
-      doc.setFont('helvetica', 'bold');
-      doc.setTextColor(...darkTextColor);
-      doc.text(`PIC Mekanik: `, 145, currentY + 11.5);
-      doc.setFont('helvetica', 'normal');
-      doc.text(displayPics.substring(0, 24), 164, currentY + 11.5);
-
-      doc.setFont('helvetica', 'normal');
-      doc.setTextColor(...grayTextColor);
-      const probText = `Pekerjaan: ${displayPekerjaan.substring(0, 36)}`;
-      doc.text(probText, 206, currentY + 11.5);
-
-      currentY += 17;
-
-      const updateRows = updates.map((u: any, uIdx: number) => {
-        const jamMulai = u.jamStart || (u.startJob && u.startJob.includes(':') ? u.startJob : (u.startJob && u.startJob.length === 5 ? u.startJob : (u.jamPekerjaan?.includes('s/d') ? u.jamPekerjaan.split('s/d')[0].trim() : '-')));
-        const jamSelesai = u.jamFinish || u.finishJob || (u.jamPekerjaan?.includes('s/d') ? u.jamPekerjaan.split('s/d')[1].trim() : '-');
-        const pics = [u.pic1, u.pic2, u.pic3].filter(Boolean).join(', ') || '-';
-        return [
-          uIdx + 1,
-          u.tanggal || '-',
-          jamMulai,
-          jamSelesai,
-          u.detailPekerjaan || u.detailKerusakan || '-',
-          u.progress || '-',
-          u.statusUnit || '-',
-          pics,
-          u.remark || '-',
-        ];
-      });
-
-      autoTable(doc, {
-        startY: currentY,
-        head: [
-          [
-            'No',
-            'Tgl Update',
-            'Jam Mulai',
-            'Jam Selesai',
-            'Detail Pekerjaan / Tindakan Perbaikan',
-            'Progress',
-            'Status Unit',
-            'PIC Mekanik',
-            'Remark',
-          ],
-        ],
-        body: updateRows,
-        theme: 'grid',
-        headStyles: {
-          fillColor: [30, 41, 59],
-          textColor: [255, 255, 255],
-          fontSize: 7,
-          fontStyle: 'bold',
-          halign: 'center',
-          cellPadding: 1.5,
-        },
-        styles: {
-          fontSize: 6.8,
-          cellPadding: 1.5,
-          textColor: [30, 41, 59],
-          lineColor: [226, 232, 240],
-          lineWidth: 0.15,
-        },
-        columnStyles: {
-          0: { cellWidth: 8, halign: 'center' },
-          1: { cellWidth: 20 },
-          2: { cellWidth: 16, halign: 'center' },
-          3: { cellWidth: 16, halign: 'center' },
-          4: { cellWidth: 87 },
-          5: { cellWidth: 22 },
-          6: { cellWidth: 24, fontStyle: 'bold' },
-          7: { cellWidth: 40 },
-          8: { cellWidth: 36 },
-        },
-        margin: { left: 14, right: 14 },
-      });
-
-      // @ts-ignore
-      currentY = doc.lastAutoTable.finalY + 3;
-
-      // Sub-tabel part
-      const allParts: BreakdownPartJasaItem[] = [];
-      const seenKey = new Set<string>();
-      const addParts = (items?: BreakdownPartJasaItem[]) => {
-        if (!items || !Array.isArray(items)) return;
-        items.forEach(p => {
-          const key = `${p.jenis}-${p.partNumber || ''}-${p.namaPart || ''}`;
-          if (!seenKey.has(key)) {
-            seenKey.add(key);
-            allParts.push(p);
-          }
-        });
-      };
-      addParts(b.partsJasa);
-      b.riwayatUpdate?.forEach(u => addParts(u.partsJasa));
-
-      if (allParts.length > 0) {
-        if (currentY > 175) {
-          doc.addPage();
-          renderHeader();
-          currentY = 34;
-        }
-
-        const partRows = allParts.map((p, pIdx) => [
-          pIdx + 1,
-          p.jenis || 'Part',
-          p.namaPart || '-',
-          p.partNumber || '-',
-          p.qty ?? 1,
-          p.satuan || 'Pcs',
-          p.remark || '-',
-        ]);
-
-        autoTable(doc, {
-          startY: currentY,
-          head: [
-            [
-              'No',
-              'Jenis',
-              'Nama Part / Jasa Digunakan',
-              'Part Number (PN)',
-              'Qty',
-              'Satuan',
-              'Remark / Keterangan',
-            ],
-          ],
-          body: partRows,
-          theme: 'grid',
-          headStyles: {
-            fillColor: [180, 83, 9],
-            textColor: [255, 255, 255],
-            fontSize: 6.8,
-            fontStyle: 'bold',
-            halign: 'center',
-            cellPadding: 1.5,
-          },
-          styles: {
-            fontSize: 6.5,
-            cellPadding: 1.4,
-            textColor: [30, 41, 59],
-            lineColor: [226, 232, 240],
-            lineWidth: 0.15,
-          },
-          columnStyles: {
-            0: { cellWidth: 8, halign: 'center' },
-            1: { cellWidth: 18, fontStyle: 'bold' },
-            2: { cellWidth: 80 },
-            3: { cellWidth: 45, fontStyle: 'bold' },
-            4: { cellWidth: 15, halign: 'right', fontStyle: 'bold' },
-            5: { cellWidth: 20 },
-            6: { cellWidth: 83 },
-          },
-          margin: { left: 14, right: 14 },
-        });
-
-        // @ts-ignore
-        currentY = doc.lastAutoTable.finalY + 6;
-      } else {
-        currentY += 4;
-      }
-    });
-  }
-
-  // @ts-ignore
-  let sigY = currentY + 4;
-  if (sigY > 165) {
-    doc.addPage();
-    sigY = 20;
-  }
-
-  doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8);
-  doc.setTextColor(...darkTextColor);
-
-  const namaPembuat = signatories?.pembuatName || exporterName;
-  const jabatanPembuat = signatories?.pembuatJabatan || 'Administrasi';
-  const namaDiperiksa = signatories?.diperiksaName || 'Staff Administrasi';
-  const jabatanDiperiksa = signatories?.diperiksaJabatan || 'Administrasi';
-  const namaDisetujui = signatories?.disetujuiName || signatories?.diketahuiName || 'Dodik Mariyadi';
-  const jabatanDisetujui = signatories?.disetujuiJabatan || signatories?.diketahuiJabatan || 'Kabag Workshop';
-
-  // Kolom 1 (x=55): Di Buat Oleh (Administrasi)
-  doc.text('Di Buat Oleh,', 55, sigY, { align: 'center' });
-  doc.setFontSize(7.5);
-  doc.setTextColor(...grayTextColor);
-  doc.text(jabatanPembuat, 55, sigY + 4, { align: 'center' });
-  doc.line(25, sigY + 18, 85, sigY + 18);
-  doc.setFontSize(8);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(...darkTextColor);
-  doc.text(`( ${namaPembuat} )`, 55, sigY + 22, { align: 'center' });
-  doc.setFontSize(7);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(...grayTextColor);
-  doc.text('Administrasi Workshop', 55, sigY + 26, { align: 'center' });
-
-  // Kolom 2 (x=148.5): Diperiksa Oleh (Administrasi)
-  doc.setFontSize(8);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(...darkTextColor);
-  doc.text('Diperiksa Oleh,', 148.5, sigY, { align: 'center' });
-  doc.setFontSize(7.5);
-  doc.setTextColor(...grayTextColor);
-  doc.text(jabatanDiperiksa, 148.5, sigY + 4, { align: 'center' });
-  doc.line(118.5, sigY + 18, 178.5, sigY + 18);
-  doc.setFontSize(8);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(...darkTextColor);
-  doc.text(`( ${namaDiperiksa} )`, 148.5, sigY + 22, { align: 'center' });
-  doc.setFontSize(7);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(...grayTextColor);
-  doc.text('Administrasi Workshop', 148.5, sigY + 26, { align: 'center' });
-
-  // Kolom 3 (x=242): Disetujui Oleh (Kabag Workshop)
-  doc.setFontSize(8);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(...darkTextColor);
-  doc.text('Disetujui Oleh,', 242, sigY, { align: 'center' });
-  doc.setFontSize(7.5);
-  doc.setTextColor(...grayTextColor);
-  doc.text(jabatanDisetujui, 242, sigY + 4, { align: 'center' });
-  doc.line(212, sigY + 18, 272, sigY + 18);
-  doc.setFontSize(8);
-  doc.setFont('helvetica', 'bold');
-  doc.setTextColor(...darkTextColor);
-  doc.text(`( ${namaDisetujui} )`, 242, sigY + 22, { align: 'center' });
-  doc.setFontSize(7);
-  doc.setFont('helvetica', 'normal');
-  doc.setTextColor(...grayTextColor);
-  doc.text('Kabag Workshop PT BKWA', 242, sigY + 26, { align: 'center' });
-
-  const totalPages = doc.getNumberOfPages();
-  for (let i = 1; i <= totalPages; i++) {
-    doc.setPage(i);
-    doc.setFont('helvetica', 'normal');
-    doc.setFontSize(7);
-    doc.setTextColor(...grayTextColor);
-    doc.text(
-      `PT BATU KALI WELANG AMPUH • Riwayat Perawatan Unit ${unitLabel} • Halaman ${i} dari ${totalPages}`,
-      148.5,
-      203,
-      { align: 'center' }
-    );
-  }
-
-  const cleanUnit = (unitLabel || 'Semua_Unit').replace(/[^a-zA-Z0-9_-]/g, '_');
-  const filename = `Riwayat_Terpadu_Unit_${cleanUnit}_PT_BKWA_${new Date().toISOString().split('T')[0]}.pdf`;
-  const blob = doc.output('blob');
-  const blobUrl = URL.createObjectURL(blob);
-  const download = () => doc.save(filename);
-
-  return { doc, blob, blobUrl, filename, download };
+  return generateDetailHistoryPDF(
+    exactUnitBreakdowns,
+    selectedUnit,
+    currentUser,
+    signatories,
+    viewMode,
+    filterSummary
+  );
 };
 
 /**
@@ -1750,9 +1430,18 @@ export const exportUnitHistorySummaryToPDF = (
   unitBreakdowns: BreakdownRecord[],
   selectedUnit: string,
   currentUser: UserAccount,
-  signatories?: DailyReportSignatoryOptions
+  signatories?: DailyReportSignatoryOptions,
+  viewMode: 'CARDS' | 'TABLE' = 'CARDS',
+  filterSummary?: string
 ): GeneratedPDFResult => {
-  const result = generateUnitHistorySummaryPDF(unitBreakdowns, selectedUnit, currentUser, signatories);
+  const result = generateUnitHistorySummaryPDF(
+    unitBreakdowns,
+    selectedUnit,
+    currentUser,
+    signatories,
+    viewMode,
+    filterSummary
+  );
   result.download();
   return result;
 };

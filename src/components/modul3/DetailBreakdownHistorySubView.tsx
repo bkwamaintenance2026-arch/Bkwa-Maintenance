@@ -778,19 +778,115 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
     });
   }, [resolvedSig]);
 
+  // Helper normalisasi nomor unit agar pencocokan selalu eksak (cegah unit lain ikut tercetak)
+  const normalizeUnitCode = (value?: string | null): string =>
+    String(value || '')
+      .trim()
+      .toUpperCase()
+      .replace(/\s+/g, ' ');
+
+  // Ringkasan filter & urutan aktif untuk ditampilkan di header PDF
+  const buildActiveFilterSummary = (): string => {
+    const parts: string[] = [];
+    if (startDate && endDate) {
+      parts.push(`Tgl ${startDate} s/d ${endDate}`);
+    } else if (startDate) {
+      parts.push(`Mulai Tgl ${startDate}`);
+    } else if (endDate) {
+      parts.push(`Sampai Tgl ${endDate}`);
+    }
+    if (selectedJenis) parts.push(`Jenis: ${selectedJenis}`);
+    if (selectedUnit) parts.push(`Unit: ${selectedUnit}`);
+    if (assetStatusFilter !== 'ALL') parts.push(`Status Aset M1: ${assetStatusFilter}`);
+    if (statusFilter !== 'ALL') parts.push(`Status BD: ${statusFilter}`);
+    if (componentFilter) parts.push(`Komponen: ${componentFilter}`);
+    if (searchKeyword.trim()) parts.push(`Cari: "${searchKeyword.trim()}"`);
+    if (listQuickSearch.trim()) parts.push(`Cari Cepat: "${listQuickSearch.trim()}"`);
+    if (listQuickStatus !== 'ALL') parts.push(`Status Cepat: ${listQuickStatus}`);
+    if (listQuickPartFilter === 'WITH_PARTS') parts.push('Hanya Dengan Part');
+    if (listQuickPartFilter === 'WITHOUT_PARTS') parts.push('Tanpa Part');
+
+    const sortLabelMap: Record<typeof listSortBy, string> = {
+      DATE_DESC: 'Terbaru',
+      DATE_ASC: 'Terlama',
+      MO_DESC: 'No MO Z-A',
+      MO_ASC: 'No MO A-Z',
+      UNIT_ASC: 'Unit A-Z',
+      UNIT_DESC: 'Unit Z-A',
+      STATUS_ASC: 'Status A-Z',
+      COMPONENT_ASC: 'Komponen A-Z',
+      PARTS_DESC: 'Part Terbanyak',
+      PARTS_ASC: 'Part Tersedikit',
+    };
+    parts.push(`Urutan: ${sortLabelMap[listSortBy] || 'Terbaru'}`);
+    return parts.join(' • ');
+  };
+
   // State untuk Pratinjau Dokumen PDF Resmi
   const [showPdfPreview, setShowPdfPreview] = useState<boolean>(false);
   const [previewPdfUrl, setPreviewPdfUrl] = useState<string | null>(null);
   const [previewFilename, setPreviewFilename] = useState<string>('');
+  const [previewTitle, setPreviewTitle] = useState<string>('');
+  const [previewSubtitle, setPreviewSubtitle] = useState<string>('');
+  const [previewDownloadFn, setPreviewDownloadFn] = useState<(() => void) | null>(null);
 
-  // Handler Pratinjau PDF Sebelum Download / Print (mengikuti mode tampilan & hasil sort/filter cepat)
+  // Helper membuka modal pratinjau sekaligus membersihkan blob URL sebelumnya
+  const openPdfPreview = (
+    result: { blobUrl: string; filename: string; download: () => void },
+    title: string,
+    subtitle: string
+  ) => {
+    setPreviewPdfUrl((prev) => {
+      if (prev && prev !== result.blobUrl) {
+        try { URL.revokeObjectURL(prev); } catch { /* ignore */ }
+      }
+      return result.blobUrl;
+    });
+    setPreviewFilename(result.filename);
+    setPreviewTitle(title);
+    setPreviewSubtitle(subtitle);
+    setPreviewDownloadFn(() => result.download);
+    setShowPdfPreview(true);
+  };
+
+  const closePdfPreview = () => {
+    setShowPdfPreview(false);
+    setPreviewPdfUrl((prev) => {
+      if (prev) {
+        try { URL.revokeObjectURL(prev); } catch { /* ignore */ }
+      }
+      return null;
+    });
+    setPreviewDownloadFn(null);
+  };
+
+  // Handler Pratinjau PDF Sebelum Download / Print (mengikuti mode tampilan & hasil sort/filter aktif)
   const handlePreviewPDF = () => {
     if (!canPrintPreview || displayedBreakdowns.length === 0) return;
+    const modeLabel = viewMode === 'TABLE' ? 'Tabel Ringkas' : 'Kartu No MO';
+    const filterSummary = buildActiveFilterSummary();
     try {
-      const result = generateDetailHistoryPDF(displayedBreakdowns, selectedUnit, currentUser, signatories, viewMode);
-      setPreviewPdfUrl(result.blobUrl);
-      setPreviewFilename(result.filename);
-      setShowPdfPreview(true);
+      const result = generateDetailHistoryPDF(
+        displayedBreakdowns,
+        selectedUnit,
+        currentUser,
+        signatories,
+        viewMode,
+        filterSummary
+      );
+      const uniqueUnits = Array.from(
+        new Set(displayedBreakdowns.map((b) => normalizeUnitCode(b.noUnit)).filter(Boolean))
+      );
+      const scopeUnit = selectedUnit
+        ? `Unit ${selectedUnit.toUpperCase()}`
+        : uniqueUnits.length === 1
+          ? `Unit ${uniqueUnits[0]}`
+          : 'Semua Unit Terfilter';
+      openPdfPreview(
+        result,
+        `PRATINJAU PDF — ${modeLabel.toUpperCase()} (${scopeUnit})`,
+        `PT BATU KALI WELANG AMPUH • ${scopeUnit} • ${displayedBreakdowns.length} MO • Mode: ${modeLabel}`
+      );
     } catch (e) {
       console.error('Error generating Detail Breakdown PDF preview', e);
       if (canExport) handleExportPDF();
@@ -800,31 +896,73 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
   // Handler Pratinjau PDF Khusus 1 No MO Saja (selalu format detail Kartu No MO)
   const handlePreviewSingleMO = (b: BreakdownRecord) => {
     if (!canPrintPreview) return;
+    const moNum = b.noMaintenanceOrder || b.noNotifikasi || '-';
     try {
-      const result = generateDetailHistoryPDF([b], b.noUnit, currentUser, signatories, 'CARDS');
-      setPreviewPdfUrl(result.blobUrl);
-      setPreviewFilename(result.filename);
-      setShowPdfPreview(true);
+      const result = generateDetailHistoryPDF(
+        [b],
+        b.noUnit,
+        currentUser,
+        signatories,
+        'CARDS',
+        `Cetak Khusus 1 No. MO: ${moNum}`
+      );
+      openPdfPreview(
+        result,
+        `PRATINJAU PDF — MO ${moNum} (UNIT ${b.noUnit || '-'})`,
+        `PT BATU KALI WELANG AMPUH • Unit ${b.noUnit || '-'} • Format: Detail Kartu No MO`
+      );
     } catch (e) {
       console.error('Error generating single MO PDF preview', e);
     }
   };
 
-  // Handler Pratinjau Dokumen Rangkuman Riwayat Unit Terpadu (Seluruh MO Unit Terpilih)
+  // Handler Pratinjau Dokumen Riwayat Unit (HANYA data sesuai Filter & Sort aktif + ikuti mode View)
   const handlePreviewUnitHistory = (targetUnitNo: string) => {
     if (!canPrintPreview) return;
-    if (!targetUnitNo) {
+    const normalizedTarget = normalizeUnitCode(targetUnitNo);
+    if (!normalizedTarget) {
       alert('Silakan pilih nomor unit terlebih dahulu.');
       return;
     }
+
+    const exactUnitRows = displayedBreakdowns.filter(
+      (b) => normalizeUnitCode(b.noUnit) === normalizedTarget
+    );
+
+    if (exactUnitRows.length === 0) {
+      alert(`Tidak ada riwayat unit ${targetUnitNo} yang sesuai dengan filter aktif saat ini.`);
+      return;
+    }
+
+    const modeLabel = viewMode === 'TABLE' ? 'Tabel Ringkas' : 'Kartu No MO';
+    const filterSummary = buildActiveFilterSummary();
+
     try {
-      const result = generateUnitHistorySummaryPDF(breakdowns, targetUnitNo, currentUser, signatories);
-      setPreviewPdfUrl(result.blobUrl);
-      setPreviewFilename(result.filename);
-      setShowPdfPreview(true);
+      const result = generateUnitHistorySummaryPDF(
+        exactUnitRows,
+        targetUnitNo,
+        currentUser,
+        signatories,
+        viewMode,
+        filterSummary
+      );
+      openPdfPreview(
+        result,
+        `PRATINJAU PDF — UNIT ${targetUnitNo.toUpperCase()} (${modeLabel.toUpperCase()})`,
+        `PT BATU KALI WELANG AMPUH • Unit ${targetUnitNo.toUpperCase()} • ${exactUnitRows.length} MO (Sesuai Filter Aktif) • Mode: ${modeLabel}`
+      );
     } catch (e) {
       console.error('Error generating Unit History PDF preview', e);
-      if (canExport) exportUnitHistorySummaryToPDF(breakdowns, targetUnitNo, currentUser, signatories);
+      if (canExport) {
+        exportUnitHistorySummaryToPDF(
+          exactUnitRows,
+          targetUnitNo,
+          currentUser,
+          signatories,
+          viewMode,
+          filterSummary
+        );
+      }
     }
   };
 
@@ -897,14 +1035,21 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
     }
   };
 
-  // Ekspor ke PDF (mengikuti mode tampilan aktif: Kartu No MO vs Tabel Ringkas)
+  // Ekspor ke PDF (mengikuti mode tampilan aktif & hasil filter/sort aktif)
   const handleExportPDF = () => {
     if (displayedBreakdowns.length === 0) return;
     try {
-      exportDetailHistoryToPDF(displayedBreakdowns, selectedUnit, currentUser, signatories, viewMode);
+      exportDetailHistoryToPDF(
+        displayedBreakdowns,
+        selectedUnit,
+        currentUser,
+        signatories,
+        viewMode,
+        buildActiveFilterSummary()
+      );
     } catch (e) {
       console.error('Error generating Detail Breakdown PDF with jsPDF', e);
-      window.print();
+      alert('Gagal membuat file PDF. Silakan coba kembali.');
     }
   };
 
@@ -1484,13 +1629,14 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                 </div>
               )}
 
-              {/* Tombol Print Unit Rangkuman Lengkap Semua MO */}
+              {/* Tombol Print Riwayat Unit (ikuti Filter, Sort & Mode View aktif) */}
               {canPrintPreview && (
                 <button
                   type="button"
                   onClick={() => handlePreviewUnitHistory(selectedUnit)}
-                  className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-mono font-bold text-xs shadow-lg shadow-blue-600/20 active:scale-95 transition cursor-pointer shrink-0"
-                  title={`Pratinjau & Cetak Dokumen Rangkuman Lengkap Seluruh Riwayat MO Unit ${selectedUnit}`}
+                  disabled={displayedBreakdowns.length === 0}
+                  className="flex items-center gap-2 px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white font-mono font-bold text-xs shadow-lg shadow-blue-600/20 disabled:opacity-40 disabled:cursor-not-allowed active:scale-95 transition cursor-pointer shrink-0"
+                  title={`Print Riwayat Unit ${selectedUnit} sesuai Filter & mode ${viewMode === 'TABLE' ? 'Tabel Ringkas' : 'Kartu No MO'}`}
                 >
                   <Printer className="w-4 h-4 text-white" />
                   <span>Print Riwayat Unit ({selectedUnit})</span>
@@ -1518,32 +1664,48 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
             </p>
           </div>
 
-          {/* Switcher Tampilan: Kartu No MO vs Tabel Ringkas */}
-          <div className="flex items-center gap-1 p-1 bg-stone-950 rounded-xl border border-stone-800 text-xs font-mono shrink-0">
-            <button
-              type="button"
-              onClick={() => setViewMode('CARDS')}
-              className={`px-3 py-1.5 rounded-lg font-bold transition flex items-center gap-1.5 cursor-pointer ${
-                viewMode === 'CARDS'
-                  ? 'bg-amber-500 text-stone-950 shadow'
-                  : 'text-stone-400 hover:text-stone-200'
-              }`}
-            >
-              <Layers className="w-3.5 h-3.5" />
-              <span>Kartu No MO (Rincian Harian)</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode('TABLE')}
-              className={`px-3 py-1.5 rounded-lg font-bold transition flex items-center gap-1.5 cursor-pointer ${
-                viewMode === 'TABLE'
-                  ? 'bg-amber-500 text-stone-950 shadow'
-                  : 'text-stone-400 hover:text-stone-200'
-              }`}
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span>Tabel Ringkas</span>
-            </button>
+          {/* Switcher Tampilan + Tombol Print Cepat Sesuai Tampilan Aktif */}
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
+            <div className="flex items-center gap-1 p-1 bg-stone-950 rounded-xl border border-stone-800 text-xs font-mono">
+              <button
+                type="button"
+                onClick={() => setViewMode('CARDS')}
+                className={`px-3 py-1.5 rounded-lg font-bold transition flex items-center gap-1.5 cursor-pointer ${
+                  viewMode === 'CARDS'
+                    ? 'bg-amber-500 text-stone-950 shadow'
+                    : 'text-stone-400 hover:text-stone-200'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>Kartu No MO (Rincian Harian)</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('TABLE')}
+                className={`px-3 py-1.5 rounded-lg font-bold transition flex items-center gap-1.5 cursor-pointer ${
+                  viewMode === 'TABLE'
+                    ? 'bg-amber-500 text-stone-950 shadow'
+                    : 'text-stone-400 hover:text-stone-200'
+                }`}
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>Tabel Ringkas</span>
+              </button>
+            </div>
+
+            {canPrintPreview && (
+              <button
+                id="btn-print-header-daftar-riwayat"
+                type="button"
+                onClick={handlePreviewPDF}
+                disabled={displayedBreakdowns.length === 0}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 text-xs font-mono font-bold transition shadow disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer active:scale-95"
+                title={`Print / Pratinjau PDF hasil filter aktif dalam mode ${viewMode === 'TABLE' ? 'Tabel Ringkas' : 'Kartu No MO'}`}
+              >
+                <Printer className="w-3.5 h-3.5 text-amber-400" />
+                <span>Print ({viewMode === 'TABLE' ? 'Tabel Ringkas' : 'Kartu No MO'})</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -1870,13 +2032,13 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                           </button>
                         )}
 
-                        {/* 2. Print Unit (Rangkuman Seluruh Kejadian MO Unit Ini) */}
+                        {/* 2. Print Unit (Hanya unit ini sesuai Filter & Mode View aktif) */}
                         {canPrintPreview && (
                           <button
                             type="button"
                             onClick={() => handlePreviewUnitHistory(b.noUnit)}
                             className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-500/20 hover:bg-blue-500 hover:text-stone-950 text-blue-300 border border-blue-500/40 text-[11px] font-mono font-semibold transition cursor-pointer shadow-sm active:scale-95"
-                            title={`Pratinjau / Print Riwayat Terpadu Seluruh MO Unit ${b.noUnit}`}
+                            title={`Pratinjau / Print Riwayat Unit ${b.noUnit} sesuai Filter & mode ${viewMode === 'TABLE' ? 'Tabel Ringkas' : 'Kartu No MO'}`}
                           >
                             <Truck className="w-3 h-3 text-blue-400" />
                             <span>Print Unit</span>
@@ -2441,13 +2603,13 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                             </button>
                           )}
 
-                          {/* Print Dokumen Riwayat Unit Lengkap */}
+                          {/* Print Dokumen Riwayat Unit sesuai Filter & Mode View aktif */}
                           {canPrintPreview && (
                             <button
                               type="button"
                               onClick={() => handlePreviewUnitHistory(b.noUnit)}
                               className="px-2 py-1.5 rounded-lg bg-blue-950/60 hover:bg-blue-900 text-blue-300 border border-blue-800/40 text-[10.5px] font-bold font-mono transition flex items-center gap-1 cursor-pointer"
-                              title={`Pratinjau / Print Riwayat Semua MO Unit ${b.noUnit}`}
+                              title={`Pratinjau / Print Riwayat Unit ${b.noUnit} sesuai Filter & mode ${viewMode === 'TABLE' ? 'Tabel Ringkas' : 'Kartu No MO'}`}
                             >
                               <Truck className="w-3.5 h-3.5 text-blue-400" />
                               <span>Unit</span>
@@ -3040,12 +3202,12 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
       {/* Modal Pratinjau PDF Riwayat Detail Breakdown */}
       <PdfPreviewModal
         isOpen={showPdfPreview}
-        onClose={() => setShowPdfPreview(false)}
-        title={`PRATINJAU PDF - ${viewMode === 'TABLE' ? 'TABEL RINGKAS RIWAYAT BREAKDOWN' : 'KARTU NO MO & DETAIL BREAKDOWN'}`}
-        subtitle={`PT BATU KALI WELANG AMPUH • Unit ${selectedUnit || 'Semua Unit'} • Mode: ${viewMode === 'TABLE' ? 'Tabel Ringkas' : 'Kartu No MO'}`}
+        onClose={closePdfPreview}
+        title={previewTitle || `PRATINJAU PDF — ${viewMode === 'TABLE' ? 'TABEL RINGKAS RIWAYAT BREAKDOWN' : 'KARTU NO MO & DETAIL BREAKDOWN'}`}
+        subtitle={previewSubtitle || `PT BATU KALI WELANG AMPUH • Unit ${selectedUnit || 'Semua Unit'} • Mode: ${viewMode === 'TABLE' ? 'Tabel Ringkas' : 'Kartu No MO'}`}
         pdfBlobUrl={previewPdfUrl}
         filename={previewFilename}
-        onDownload={canExport ? handleExportPDF : undefined}
+        onDownload={canExport ? (previewDownloadFn || handleExportPDF) : undefined}
       />
 
       {/* Datalist Opsi PIC Mekanik dari Modul 2 Manpower */}
