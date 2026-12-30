@@ -1,5 +1,10 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
+import {
+  getLatestBreakdownUpdate,
+  getSortedUpdatesDesc,
+  calculateWorkingDowntime,
+} from './breakdownHistoryHelpers';
 import { 
   AssetUnit,
   BreakdownRecord, 
@@ -926,49 +931,42 @@ export const generateDetailHistoryPDF = (
       const notifInfo = b.noNotifikasi && b.noNotifikasi !== moNum ? `\nNotif: ${b.noNotifikasi}` : '';
       const unitInfo = `${b.noUnit || '-'}\n${b.namaAlat || b.noLama || '-'}${b.jenis ? ` (${b.jenis})` : ''}`;
 
-      const updates = b.riwayatUpdate && b.riwayatUpdate.length > 0 ? b.riwayatUpdate : [];
-      const latestUpdate = updates.length > 0 ? updates[updates.length - 1] : null;
+      // Ambil update PALING BARU secara kronologis (bukan index terakhir)
+      const latestUpdate = getLatestBreakdownUpdate(b);
 
-      // Tanggal awal laporan & tanggal selesai status READY
-      const initialReportDate = b.tanggal || '-';
-      let readyDate = '';
-      for (let i = updates.length - 1; i >= 0; i--) {
-        const u = updates[i];
-        if ((u.statusUnit || '').toUpperCase().trim() === 'READY') {
-          const finishDateCandidate =
-            u.finishJob && /^\d{4}-\d{2}-\d{2}/.test(u.finishJob.trim())
-              ? u.finishJob.trim().slice(0, 10)
-              : '';
-          readyDate = u.endDate || finishDateCandidate || u.tanggal || u.startJob || '';
-          break;
-        }
-      }
-      if (!readyDate && (b.statusUnit || '').toUpperCase().trim() === 'READY') {
-        readyDate =
-          b.endDate ||
-          (b.completedAt ? b.completedAt.split('T')[0] : '') ||
-          latestUpdate?.endDate ||
-          latestUpdate?.tanggal ||
-          latestUpdate?.startJob ||
-          b.tanggal ||
-          '';
-      }
-      const dateRangeCell = `Awal: ${initialReportDate}\nSelesai: ${readyDate || 'Belum Ready'}`;
+      // Hitung Total Downtime (Jam kerja 07.00–12.00 & 13.00–16.00, Sab/Min libur kecuali ada update)
+      const downtimeInfo = calculateWorkingDowntime(b);
+      const initialReportDate = downtimeInfo.startInfo.date || b.tanggal || '-';
+      const initialTimeStr = downtimeInfo.startInfo.timeLabel ? ` ${downtimeInfo.startInfo.timeLabel}` : '';
+      const readyDate = downtimeInfo.isRunning || downtimeInfo.isPlanning ? '' : downtimeInfo.endInfo.date;
+      const readyTimeStr = !downtimeInfo.isRunning && !downtimeInfo.isPlanning && downtimeInfo.endInfo.timeLabel
+        ? ` ${downtimeInfo.endInfo.timeLabel}`
+        : '';
+      const dateRangeCell = `Awal: ${initialReportDate}${initialTimeStr}\nSelesai: ${
+        readyDate ? `${readyDate}${readyTimeStr}` : downtimeInfo.isPlanning ? 'Planning' : 'Belum Ready'
+      }`;
+
+      const downtimeCell = downtimeInfo.isRunning
+        ? `${downtimeInfo.formatted}\n(Berjalan)${downtimeInfo.includedWeekendDates.length > 0 ? `\n+${downtimeInfo.includedWeekendDates.length} hr Sab/Min` : ''}`
+        : downtimeInfo.includedWeekendDates.length > 0
+        ? `${downtimeInfo.formatted}\n(+${downtimeInfo.includedWeekendDates.length} hr Sab/Min)`
+        : downtimeInfo.formatted;
 
       // Komponen & Problem berdasarkan laporan awal
       const initialProblemText = b.detailProblem || b.detailKerusakan || '-';
       const compProblem = `[${b.component || '-'}]\n${initialProblemText}`;
 
-      // Action pekerjaan terakhir berdasarkan update terbaru
+      // Action pekerjaan terakhir berdasarkan update terbaru secara kronologis
       const lastActionText =
         latestUpdate?.detailPekerjaan ||
         latestUpdate?.detailKerusakan ||
         b.detailKerusakan ||
         '-';
       const lastActionDate = latestUpdate?.tanggal || latestUpdate?.startJob || '';
+      const lastActionTime = latestUpdate?.jamFinish || latestUpdate?.jamStart || '';
       const lastActionCell =
         lastActionText !== '-' && lastActionDate
-          ? `${lastActionText}\n(Update: ${lastActionDate})`
+          ? `${lastActionText}\n(Update: ${lastActionDate}${lastActionTime ? ` ${lastActionTime}` : ''})`
           : lastActionText;
 
       const allParts: BreakdownPartJasaItem[] = [];
@@ -1003,6 +1001,7 @@ export const generateDetailHistoryPDF = (
         `${moNum}${notifInfo}`,
         unitInfo,
         dateRangeCell,
+        downtimeCell,
         compProblem,
         lastActionCell,
         partsText,
@@ -1017,6 +1016,7 @@ export const generateDetailHistoryPDF = (
         'Reff No. MO',
         'Unit & Alat',
         'Tgl Awal & Selesai Ready',
+        'Downtime (Jam)',
         'Komponen & Problem (Awal)',
         'Action Pekerjaan Terakhir',
         'Part yang Pernah Diganti',
@@ -1027,15 +1027,15 @@ export const generateDetailHistoryPDF = (
       headStyles: {
         fillColor: [30, 41, 59],
         textColor: [255, 255, 255],
-        fontSize: 7.2,
+        fontSize: 6.9,
         fontStyle: 'bold',
         halign: 'center',
         valign: 'middle',
-        cellPadding: 2,
+        cellPadding: 1.8,
       },
       styles: {
-        fontSize: 6.7,
-        cellPadding: 1.8,
+        fontSize: 6.4,
+        cellPadding: 1.6,
         textColor: [30, 41, 59],
         lineColor: [203, 213, 225],
         lineWidth: 0.2,
@@ -1046,14 +1046,15 @@ export const generateDetailHistoryPDF = (
         fillColor: [248, 250, 252],
       },
       columnStyles: {
-        0: { cellWidth: 8, halign: 'center' },
-        1: { cellWidth: 25, fontStyle: 'bold', textColor: [180, 83, 9] },
-        2: { cellWidth: 31, fontStyle: 'bold' },
-        3: { cellWidth: 28 },
-        4: { cellWidth: 44 },
-        5: { cellWidth: 46 },
-        6: { cellWidth: 54 },
-        7: { cellWidth: 33 },
+        0: { cellWidth: 7, halign: 'center' },
+        1: { cellWidth: 23, fontStyle: 'bold', textColor: [180, 83, 9] },
+        2: { cellWidth: 28, fontStyle: 'bold' },
+        3: { cellWidth: 27 },
+        4: { cellWidth: 19, halign: 'right', fontStyle: 'bold' },
+        5: { cellWidth: 41 },
+        6: { cellWidth: 43 },
+        7: { cellWidth: 49 },
+        8: { cellWidth: 32 },
       },
       didDrawPage: (data) => {
         if (data.pageNumber > 1) {
@@ -1083,13 +1084,16 @@ export const generateDetailHistoryPDF = (
       doc.setLineWidth(0.3);
       doc.roundedRect(14, currentY, 269, 15, 2, 2, 'FD');
 
-      // Update data mutakhir dari riwayatUpdate terakhir
-      const updates = (b.riwayatUpdate && b.riwayatUpdate.length > 0)
-        ? b.riwayatUpdate
+      // Update data mutakhir secara kronologis (terbaru dulu)
+      const sortedUpdates = getSortedUpdatesDesc(b);
+      const updates = sortedUpdates.length > 0
+        ? sortedUpdates
         : [{
             id: 'init',
             tanggal: b.tanggal || '-',
             startJob: b.jamStart || b.startJob || '-',
+            jamStart: b.jamStart || '',
+            jamFinish: b.jamFinish || '',
             finishJob: b.jamFinish || (b as any).finishJob || '-',
             jamPekerjaan: b.jamBreakdown || '-',
             detailPekerjaan: b.detailKerusakan || b.detailProblem || 'Laporan breakdown awal',
@@ -1102,10 +1106,10 @@ export const generateDetailHistoryPDF = (
             remark: b.remark || '-'
           }];
 
-      const latestUpdate = updates[updates.length - 1];
-      const displayDate = latestUpdate?.tanggal || b.tanggal || '-';
-      const displayJam = (latestUpdate?.startJob || latestUpdate?.finishJob)
-        ? `${latestUpdate.startJob || '-'} s/d ${latestUpdate.finishJob || 'Proses'}`
+      const latestUpdate = updates[0];
+      const displayDate = latestUpdate?.tanggal || latestUpdate?.startJob || b.tanggal || '-';
+      const displayJam = (latestUpdate?.jamStart || latestUpdate?.jamFinish || latestUpdate?.startJob || latestUpdate?.finishJob)
+        ? `${latestUpdate?.jamStart || latestUpdate?.startJob || '-'} s/d ${latestUpdate?.jamFinish || latestUpdate?.finishJob || 'Proses'}`
         : (latestUpdate?.jamPekerjaan || (b.jamBreakdown ? `Jam ${b.jamBreakdown}` : '-'));
       const displayStatus = latestUpdate?.statusUnit || b.statusUnit || 'BREAKDOWN';
       const displayProgress = latestUpdate?.progress || b.progress || 'On Progress';

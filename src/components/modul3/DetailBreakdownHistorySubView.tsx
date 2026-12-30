@@ -68,6 +68,10 @@ import {
   exportUnitHistorySummaryToPDF
 } from '../../utils/pdfGenerator';
 import { PdfPreviewModal } from '../common/PdfPreviewModal';
+import {
+  getLatestBreakdownUpdate,
+  calculateWorkingDowntime,
+} from '../../utils/breakdownHistoryHelpers';
 
 interface DetailBreakdownHistorySubViewProps {
   units: AssetUnit[];
@@ -1907,18 +1911,9 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                     remark: b.remark || '-'
                   }];
 
-              // Helper untuk mendapatkan update paling mutakhir secara akurat
-              const latestUpdate = (() => {
-                if (!updates || updates.length === 0) return null;
-                if (updates.length === 1) return updates[0];
-                return [...updates].sort((x, y) => {
-                  const timeX = x.createdAt || `${x.startJob || x.tanggal || ''} ${x.jamStart || ''}`;
-                  const timeY = y.createdAt || `${y.startJob || y.tanggal || ''} ${y.jamStart || ''}`;
-                  return timeY.localeCompare(timeX);
-                })[0];
-              })();
-
-              const displayDate = latestUpdate?.startJob || latestUpdate?.tanggal || b.tanggal || '-';
+              // Helper untuk mendapatkan update paling mutakhir secara kronologis (terbaru dulu)
+              const latestUpdate = getLatestBreakdownUpdate(b) || updates[0] || null;
+              const displayDate = latestUpdate?.tanggal || latestUpdate?.startJob || b.tanggal || '-';
               const displayJam = (latestUpdate?.jamStart || latestUpdate?.startJob || latestUpdate?.jamFinish || latestUpdate?.finishJob)
                 ? `${latestUpdate?.jamStart || latestUpdate?.startJob || '-'} s/d ${latestUpdate?.jamFinish || latestUpdate?.finishJob || 'Proses'}`
                 : (b.jamBreakdown ? `Pkl ${b.jamBreakdown}` : '-');
@@ -2412,6 +2407,7 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                   <th className="px-3.5 py-3.5 whitespace-nowrap">Reff No. MO</th>
                   <th className="px-3.5 py-3.5 whitespace-nowrap">Unit &amp; Alat</th>
                   <th className="px-3.5 py-3.5 whitespace-nowrap">Tgl Awal &amp; Selesai (Ready)</th>
+                  <th className="px-3.5 py-3.5 whitespace-nowrap text-right">Total Downtime (Jam)</th>
                   <th className="px-3.5 py-3.5 whitespace-nowrap">Komponen &amp; Problem</th>
                   <th className="px-3.5 py-3.5 whitespace-nowrap">Action Pekerjaan Terakhir</th>
                   <th className="px-3.5 py-3.5 whitespace-nowrap">Part yang Pernah Diganti</th>
@@ -2423,46 +2419,33 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                 {displayedBreakdowns.map((b) => {
                   const parts = extractAllPartsFromRecord(b);
                   const moNumber = b.noMaintenanceOrder || b.noNotifikasi || '-';
-                  const updates = b.riwayatUpdate && b.riwayatUpdate.length > 0 ? b.riwayatUpdate : [];
-                  const latestUp = updates.length > 0 ? updates[updates.length - 1] : null;
 
-                  // Tanggal awal laporan
-                  const initialReportDate = b.tanggal || '-';
+                  // Ambil update PALING BARU secara kronologis (aman untuk newest-first maupun oldest-first)
+                  const latestUp = getLatestBreakdownUpdate(b);
 
-                  // Cari tanggal selesai unit berstatus READY (dari riwayatUpdate terakhir berstatus READY atau field record)
-                  let readyDate = '';
-                  for (let i = updates.length - 1; i >= 0; i--) {
-                    const u = updates[i];
-                    if ((u.statusUnit || '').toUpperCase().trim() === 'READY') {
-                      const finishDateCandidate =
-                        u.finishJob && /^\d{4}-\d{2}-\d{2}/.test(u.finishJob.trim())
-                          ? u.finishJob.trim().slice(0, 10)
-                          : '';
-                      readyDate = u.endDate || finishDateCandidate || u.tanggal || u.startJob || '';
-                      break;
-                    }
-                  }
-                  if (!readyDate && (b.statusUnit || '').toUpperCase().trim() === 'READY') {
-                    readyDate =
-                      b.endDate ||
-                      (b.completedAt ? b.completedAt.split('T')[0] : '') ||
-                      latestUp?.endDate ||
-                      latestUp?.tanggal ||
-                      latestUp?.startJob ||
-                      b.tanggal ||
-                      '';
-                  }
+                  // Hitung Total Downtime (Jam) berdasarkan jam kerja 07.00–12.00 & 13.00–16.00 (8 jam/hari)
+                  // Sabtu/Minggu libur kecuali ada catatan update di tanggal tersebut; belum Ready dihitung berjalan
+                  const downtimeInfo = calculateWorkingDowntime(b);
+
+                  // Tanggal awal laporan & jam (bila tersedia)
+                  const initialReportDate = downtimeInfo.startInfo.date || b.tanggal || '-';
+                  const initialReportTime = downtimeInfo.startInfo.timeLabel;
+
+                  // Tanggal & jam selesai unit status READY
+                  const readyDate = downtimeInfo.isRunning || downtimeInfo.isPlanning ? '' : downtimeInfo.endInfo.date;
+                  const readyTime = downtimeInfo.isRunning || downtimeInfo.isPlanning ? '' : downtimeInfo.endInfo.timeLabel;
 
                   // Problem awal berdasarkan laporan awal
                   const initialProblemText = b.detailProblem || b.detailKerusakan || '-';
 
-                  // Action pekerjaan terakhir berdasarkan update terbaru
+                  // Action pekerjaan terakhir berdasarkan update terbaru secara kronologis
                   const lastActionText =
                     latestUp?.detailPekerjaan ||
                     latestUp?.detailKerusakan ||
                     b.detailKerusakan ||
                     '';
                   const lastActionDate = latestUp?.tanggal || latestUp?.startJob || '';
+                  const lastActionTime = latestUp?.jamFinish || latestUp?.jamStart || '';
 
                   return (
                     <tr
@@ -2504,19 +2487,58 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                       {/* 3. Tanggal Awal Laporan & Tanggal Selesai Unit Status Ready */}
                       <td className="px-3.5 py-3 whitespace-nowrap">
                         <div className="text-[10px] text-stone-400">
-                          Awal: <span className="text-stone-100 font-semibold">{initialReportDate}</span>
+                          Awal:{' '}
+                          <span className="text-stone-100 font-semibold">{initialReportDate}</span>
+                          {initialReportTime && (
+                            <span className="text-stone-500 ml-1">{initialReportTime}</span>
+                          )}
                         </div>
                         <div className="text-[10px] text-stone-400 mt-1">
                           Selesai:{' '}
                           {readyDate ? (
-                            <span className="text-emerald-400 font-semibold">{readyDate}</span>
+                            <>
+                              <span className="text-emerald-400 font-semibold">{readyDate}</span>
+                              {readyTime && (
+                                <span className="text-emerald-500/70 ml-1">{readyTime}</span>
+                              )}
+                            </>
+                          ) : downtimeInfo.isPlanning ? (
+                            <span className="text-sky-400/80 italic font-sans">Planning</span>
                           ) : (
-                            <span className="text-stone-500 italic font-sans">Belum Ready</span>
+                            <span className="text-amber-400/80 italic font-sans">Belum Ready</span>
                           )}
                         </div>
                       </td>
 
-                      {/* 4. Komponen & Problem (Berdasarkan Laporan Awal) */}
+                      {/* 4. Total Downtime (Jam Kerja 07.00–12.00 & 13.00–16.00) */}
+                      <td
+                        className="px-3.5 py-3 whitespace-nowrap text-right"
+                        title={downtimeInfo.tooltip}
+                      >
+                        <div
+                          className={`text-xs font-black tabular-nums ${
+                            downtimeInfo.isPlanning
+                              ? 'text-sky-400'
+                              : downtimeInfo.isRunning
+                              ? 'text-amber-400'
+                              : 'text-emerald-400'
+                          }`}
+                        >
+                          {downtimeInfo.formatted}
+                        </div>
+                        {downtimeInfo.isRunning && (
+                          <div className="text-[9px] text-amber-400/75 font-sans mt-0.5">
+                            Berjalan
+                          </div>
+                        )}
+                        {downtimeInfo.includedWeekendDates.length > 0 && (
+                          <div className="text-[9px] text-stone-400 font-sans mt-0.5">
+                            +{downtimeInfo.includedWeekendDates.length} hr Sab/Min
+                          </div>
+                        )}
+                      </td>
+
+                      {/* 5. Komponen & Problem (Berdasarkan Laporan Awal) */}
                       <td className="px-3.5 py-3 max-w-[220px]">
                         <div className="flex items-center gap-1.5 flex-wrap mb-1">
                           <span className="inline-block px-2 py-0.5 rounded text-[10px] font-semibold bg-rose-950/80 text-rose-300 border border-rose-800/50">
@@ -2549,7 +2571,7 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                         </div>
                       </td>
 
-                      {/* 5. Action Pekerjaan Terakhir */}
+                      {/* 6. Action Pekerjaan Terakhir */}
                       <td className="px-3.5 py-3 max-w-[230px]">
                         {lastActionText ? (
                           <>
@@ -2559,6 +2581,7 @@ export const DetailBreakdownHistorySubView: React.FC<DetailBreakdownHistorySubVi
                             {lastActionDate && (
                               <div className="text-[9.5px] text-stone-500 mt-1">
                                 Update: {lastActionDate}
+                                {lastActionTime ? ` • ${lastActionTime}` : ''}
                               </div>
                             )}
                           </>
